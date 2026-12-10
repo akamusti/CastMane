@@ -2,6 +2,8 @@
 
 > Skor sistemi: `docs/ROADMAP.md`'de tanımlı rubric. Her faz sonunda skor yeniden ölçülür.
 
+Related plan: [Python → Rust migration roadmap](RUST_MIGRATION_ROADMAP.md) ([#17](https://github.com/akamusti/CastMane/issues/17)).
+
 ## UI Score Rubric (sabit)
 
 | Kriter | Weight | Mevcut | Hedef |
