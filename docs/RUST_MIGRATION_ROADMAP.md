@@ -6,6 +6,8 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Current version: 0.9.16.
+
 ## Why incremental?
 
 - The codebase is ~7,181 lines; `app.py` alone is 3,512 lines. The UI is the largest and riskiest block.
@@ -23,16 +25,16 @@ Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation bu
 
 ## Phase 1 — Crash-safe core (highest value)
 
-Scope: `src/castmane/recorder.py` (392), `src/castmane/backends/portal.py` (641), `src/castmane/backends/__init__.py` (23).
+Scope: `src/castmane/recorder.py`, `src/castmane/backends/portal.py`, `src/castmane/backends/__init__.py` (23, unchanged). Rust counterparts: `rust/castmane-core/src/{lib,x11,proc,portal}.rs`, `rust/castmane-py/src/{lib,portal_session}.rs`.
 
 - [x] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are. (Implemented in `castmane-core`, exposed via `castmane._core`, and wired into `recorder.py` with a Python fallback when the extension is absent.)
 - [x] Port `FfmpegX11Recorder` to `std::process::Command` (arguments as a list, no `shell`) and the signal order to `nix`. (argv assembly + SIGINT→SIGTERM→SIGKILL / SIGSTOP / SIGCONT lifecycle are in Rust via `nix`; process spawn stays `subprocess.Popen` list-form on the Python side so the existing watchdog/thread integration is untouched. Device/source resolution remains Python until Phase 2.)
-- [ ] Port `PortalRecorder` to `zbus` for ScreenCast D-Bus; keep runtime signature discovery (session_handle type, `Start` argument order — no hardcoding); keep `gst-launch` as a subprocess.
-- [ ] Backend selection stays `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE`; no manual override.
-- [ ] If pause is active during stop, resume first so the trailer is written cleanly.
-- [ ] Translate Rust `Result` to Python exceptions via PyO3 so the existing UI error handling keeps working.
+- [x] Port `PortalRecorder` to `zbus` for ScreenCast D-Bus; keep runtime signature discovery (session_handle type, `Start` argument order — no hardcoding); keep `gst-launch` as a subprocess. (Done: `castmane-py` `PortalSession` uses the zbus blocking API and discovers ScreenCast signatures from the broker introspection at runtime via `castmane-core::portal::parse_screencast_signatures`; gst-launch argv assembly (`build_cmd`/`build_replay_cmd`/`_mux_tail`/`_pulsesrc_branch`) is ported to `castmane-core::portal` with byte-identical parity tests; `portal.py` delegates when `castmane._core` is present and keeps the dbus-next implementation as fallback. Verified headless: pipeline parity matrix + live-broker introspection smoke. A full recording through the interactive share dialog on real Wayland hardware is still pending a human-run check.)
+- [x] Backend selection stays `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE`; no manual override. (`backends/__init__.py` untouched by the migration.)
+- [x] If pause is active during stop, resume first so the trailer is written cleanly. (Preserved in both backends' `stop()`; pause/resume signals themselves now delegate to Rust `nix` when available.)
+- [x] Translate Rust `Result` to Python exceptions via PyO3 so the existing UI error handling keeps working. (`io::Error` → `OSError` for `.part`/signal calls; portal negotiation failures → `RuntimeError`, matching the Python backend's error surface.)
 
-**Exit criteria:** the existing pytest suite passes through PyO3; subprocesses are mocked in headless mode and the portal is verified on real Wayland hardware; `ffprobe` output matches the reference.
+**Exit criteria:** the existing pytest suite passes through PyO3; subprocesses are mocked in headless mode and the portal is verified on real Wayland hardware; `ffprobe` output matches the reference. (Met except the real-hardware portal recording run — see the portal bullet above.)
 
 ## Phase 2 — Config, i18n and helpers (low risk)
 
@@ -62,7 +64,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 
 - [ ] PyInstaller → `cargo build --release` + AppImage; update `packaging/build-appimage.sh`, keep using `.venv-appimage`, never touch the normal `.venv`.
 - [ ] Update `README.md` and `README.tr.md` in sync.
-- [ ] No version jumping: current version is 0.9.12; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
+- [ ] No version jumping: current version is 0.9.16 (Phase 0/1 landed as patch bumps); minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
 - [ ] Smoke test: `AppImage --help` and offscreen startup.
 - [ ] `.AppImage`, `AppDir/`, `build/` and `dist/` must never be committed (release assets only).
 
@@ -70,11 +72,11 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 
 1. UI toolkit: GTK4-rs (recommended) or another toolkit?
 2. Migration strategy: core first via PyO3 (recommended), or a full Rust rewrite from the start?
-3. Real Wayland hardware is not available in this environment — Phase 1's portal work needs two-stage verification: mocked tests plus a real-device run.
+3. Real Wayland hardware is not available in this environment — Phase 1's portal work needs two-stage verification: mocked/headless tests (done: parity matrix + live-broker introspection) plus a real-device run through the interactive share dialog (pending, human-run).
 4. GStreamer integration: `gstreamer-rs` or subprocess (recommended: subprocess)?
 
 ## Workflow
 
-Every phase and every fix gets **its own branch and PR**: `feat/rust-core` / `fix/<topic>`; put `Closes #<n>` at the end of the PR body; `pytest -q` + `ruff check` clean in every PR; commit and push messages in English, conventional format. This document is a plan and contains no working code; once approved, Phase 0 starts on its own branch.
+Every phase and every fix gets **its own branch and PR**: `feat/rust-core` / `fix/<topic>`; put `Closes #<n>` at the end of the PR body; `pytest -q` + `ruff check` clean in every PR; commit and push messages in English, conventional format. Phases 0–1 landed as PRs #19–#21 plus the portal PR; this document tracks what remains (Phase 2 helpers, Phase 3 UI, Phase 4 packaging).
 
 Generated with opencode/hy4-flash-free

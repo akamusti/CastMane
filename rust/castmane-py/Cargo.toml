@@ -12,6 +12,8 @@ crate-type = ["cdylib"]
 [dependencies]
 castmane-core = { path = "../castmane-core" }
 pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+zvariant = "5"
 
 # maturin config (module-name castmane._core, python-source) lives in
 # pyproject.toml next to this crate — a [package.metadata.maturin]

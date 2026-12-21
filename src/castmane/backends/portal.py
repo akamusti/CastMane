@@ -32,7 +32,7 @@ from dbus_next import BusType, Message, Variant
 from dbus_next.aio import MessageBus
 
 from ..config import AppConfig
-from ..recorder import RecordingState, finalize_part
+from ..recorder import RecordingState, _rust_core, finalize_part
 
 BUS = "org.freedesktop.portal.Desktop"
 OBJ = "/org/freedesktop/portal/desktop"
@@ -178,6 +178,7 @@ class PortalRecorder:
         self._stop_event = threading.Event()
         self._result: dict = {}
         self._session_thread: threading.Thread | None = None
+        self._portal_session = None  # live Rust (zbus) session, if used
         self._pw_fd = -1
         # PipeWire node/fd of the live session, kept so the replay encoder can
         # attach to the very same stream (no second permission dialog).
@@ -199,14 +200,20 @@ class PortalRecorder:
             raise RuntimeError("no active recording to pause")
         if self.state.paused:
             return
-        self._proc.send_signal(signal.SIGSTOP)
+        if _rust_core is not None:
+            _rust_core.pause_process(self._proc.pid)
+        else:
+            self._proc.send_signal(signal.SIGSTOP)
         self.state.paused = True
         self.state.pause_started = time.time()
 
     def resume(self) -> None:
         if not self.state.paused or self._proc is None:
             raise RuntimeError("no paused recording to resume")
-        self._proc.send_signal(signal.SIGCONT)
+        if _rust_core is not None:
+            _rust_core.resume_process(self._proc.pid)
+        else:
+            self._proc.send_signal(signal.SIGCONT)
         self.state.paused_total += time.time() - self.state.pause_started
         self.state.paused = False
         self.state.pause_started = 0.0
@@ -239,11 +246,23 @@ class PortalRecorder:
 
         self._result = {}
         self._stop_event.clear()
-        self._session_thread = threading.Thread(
-            target=self._session_main, daemon=True
-        )
-        self._session_thread.start()
-        node, fd = self._wait_for_stream()
+        if _rust_core is not None:
+            # Rust/zbus negotiation (Phase 1): blocks until the user
+            # answers the share dialog, exactly like _wait_for_stream.
+            session = _rust_core.PortalSession()
+            node, fd = session.start(
+                self.cfg.source_types(),
+                2 if getattr(self.cfg, "show_cursor", True) else 1,
+                int(self.dialog_timeout),
+            )
+            self._portal_session = session
+            self._session_thread = None
+        else:
+            self._session_thread = threading.Thread(
+                target=self._session_main, daemon=True
+            )
+            self._session_thread.start()
+            node, fd = self._wait_for_stream()
         self._pw_fd = fd
         self._stream_node, self._stream_fd = node, fd
 
@@ -287,6 +306,12 @@ class PortalRecorder:
         self._stop_event.set()
         if self._session_thread is not None:
             self._session_thread.join(timeout=10)
+        if self._portal_session is not None:
+            try:
+                self._portal_session.close()
+            except Exception:  # noqa: BLE001 - best effort on teardown
+                pass
+            self._portal_session = None
         if self._pw_fd >= 0:
             try:
                 os.close(self._pw_fd)
@@ -321,6 +346,11 @@ class PortalRecorder:
         restarting this pipeline (see `replay.ReplayRecorder.rotate`), which
         is why it targets a single file instead of a `-f segment` pattern.
         """
+        if _rust_core is not None:
+            return list(_rust_core.build_portal_replay_cmd(
+                self._stream_fd, self._stream_node,
+                self.cfg.video_bitrate_kbps * 1000, str(segment),
+            ))
         return [
             "gst-launch-1.0",
             "pipewiresrc", f"fd={self._stream_fd}", f"path={self._stream_node}",
@@ -354,9 +384,70 @@ class PortalRecorder:
 
     # -- komut --
 
+    def _build_cmd_rust(self, node: int, fd: int, tmp: Path,
+                        replay_dir: Path | None = None,
+                        replay_files: int = 0) -> list[str]:
+        """Rust gst-launch assembly (Phase 1): resolve camera rect,
+        audio sources/gains with the Python helpers, then let
+        castmane-core build the argv the fallback below produces."""
+        from ..audio import (
+            effective_gains,
+            normalize_audio_mode,
+            resolve_desktop_source,
+            resolve_mic_source,
+        )
+        from ..camera import camera_overlay_rect, resolve_camera_device
+
+        cfg = self.cfg
+        cam_dev = ""
+        cam_x = cam_y = cam_w = cam_h = 0
+        if getattr(cfg, "camera_enabled", False) and getattr(
+            cfg, "camera_embed", True
+        ):
+            cam_dev = resolve_camera_device(
+                getattr(cfg, "camera_device", "auto"))
+        if cam_dev:
+            cam_x, cam_y, cam_w, cam_h = camera_overlay_rect(
+                getattr(cfg, "camera_pos_x", 0.72),
+                getattr(cfg, "camera_pos_y", 0.66),
+                getattr(cfg, "camera_scale", 0.22),
+                cfg.screen_w,
+                cfg.screen_h,
+                cam_aspect=getattr(cfg, "camera_aspect", 0.0),
+            )
+        segment_ns = 0
+        if replay_dir is not None and replay_files > 0:
+            from ..replay import SEGMENT_TIME_S
+
+            segment_ns = SEGMENT_TIME_S * 1_000_000_000
+        spec = _rust_core.PortalCmdSpec()
+        spec.node_id = node
+        spec.fd = fd
+        spec.tmp_path = str(tmp)
+        spec.replay_dir = str(replay_dir) if replay_dir is not None else ""
+        spec.replay_files = replay_files
+        spec.segment_ns = segment_ns
+        spec.camera_device = cam_dev
+        spec.cam_x, spec.cam_y, spec.cam_w, spec.cam_h = cam_x, cam_y, cam_w, cam_h
+        spec.audio_enabled = cfg.audio_enabled
+        if cfg.audio_enabled:
+            mode = normalize_audio_mode(cfg.audio_mode)
+            spec.audio_mode = mode
+            if mode in ("mic", "both"):
+                spec.mic_source = resolve_mic_source(cfg.audio_source)
+            if mode in ("desktop", "both"):
+                spec.desktop_source = resolve_desktop_source(
+                    cfg.audio_desktop_source)
+            spec.mic_gain, spec.desk_gain = effective_gains(cfg)
+            spec.audio_bitrate_bps = cfg.audio_bitrate_kbps * 1000
+        spec.video_bitrate_bps = cfg.video_bitrate_kbps * 1000
+        return list(_rust_core.build_portal_cmd(spec))
+
     def build_cmd(self, node: int, fd: int, tmp: Path,
                   replay_dir: Path | None = None,
                   replay_files: int = 0) -> list[str]:
+        if _rust_core is not None:
+            return self._build_cmd_rust(node, fd, tmp, replay_dir, replay_files)
         from ..audio import (
             effective_gains,
             normalize_audio_mode,
