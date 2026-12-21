@@ -8,11 +8,10 @@
 //! does not. The layout here is a dark navigation rail plus a light
 //! content card: fresh ground, deliberately unlike the old window.
 //!
-//! Pilot scope: the Output settings page exists and its controls are
-//! real GTK widgets with sensible defaults, but nothing is persisted
-//! or wired to the recorder yet. The remaining nav entries are
-//! placeholders for their own items.
+//! The Output page persists its settings to the shared AppConfig file.
+//! The remaining nav entries are placeholders for their own items.
 
+use castmane_core::config::AppConfig;
 use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
@@ -151,14 +150,7 @@ fn build_sidebar() -> GtkBox {
     sidebar
 }
 
-fn default_output_dir() -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => format!("{home}/Videos/CastMane"),
-        _ => "Videos/CastMane".to_string(),
-    }
-}
-
-fn build_output_page(window: &ApplicationWindow) -> GtkBox {
+fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     let page = GtkBox::new(Orientation::Vertical, 14);
     page.set_margin_top(22);
     page.set_margin_bottom(22);
@@ -189,7 +181,7 @@ fn build_output_page(window: &ApplicationWindow) -> GtkBox {
 
     let folder_row = GtkBox::new(Orientation::Horizontal, 8);
     let folder_entry = Entry::new();
-    folder_entry.set_text(&default_output_dir());
+    folder_entry.set_text(&config.output_dir.to_string_lossy());
     folder_entry.set_hexpand(true);
     folder_row.append(&folder_entry);
 
@@ -227,7 +219,7 @@ fn build_output_page(window: &ApplicationWindow) -> GtkBox {
     format_label.set_margin_top(6);
     card.append(&format_label);
 
-    let format = SegmentedControl::new(&["MP4", "MKV"], 0);
+    let format = SegmentedControl::new(&["MP4", "MKV"], usize::from(config.output_format == "mkv"));
     format.widget().set_halign(gtk4::Align::Start);
     card.append(format.widget());
 
@@ -244,7 +236,7 @@ fn build_output_page(window: &ApplicationWindow) -> GtkBox {
     card.append(&prefix_label);
 
     let prefix_entry = Entry::new();
-    prefix_entry.set_text("castmane");
+    prefix_entry.set_text(&config.filename_prefix);
     prefix_entry.set_hexpand(true);
     card.append(&prefix_entry);
 
@@ -257,10 +249,37 @@ fn build_output_page(window: &ApplicationWindow) -> GtkBox {
 
     page.append(&card);
 
-    let foot = Label::new(Some("Pilot page — settings are not saved yet."));
-    foot.add_css_class("page-sub");
-    foot.set_halign(gtk4::Align::Start);
-    page.append(&foot);
+    let actions = GtkBox::new(Orientation::Horizontal, 10);
+    let save = Button::with_label("Save output settings");
+    save.set_halign(gtk4::Align::Start);
+    let feedback = Label::new(None);
+    feedback.add_css_class("page-sub");
+    actions.append(&save);
+    actions.append(&feedback);
+    page.append(&actions);
+    save.connect_clicked(move |_| {
+        let dir = folder_entry.text();
+        if dir.trim().is_empty() {
+            feedback.set_text("Choose an output folder.");
+            return;
+        }
+        let mut updated = config.clone();
+        updated.output_dir = std::path::PathBuf::from(dir.as_str());
+        updated.output_format = if format.selected_index() == 1 {
+            "mkv"
+        } else {
+            "mp4"
+        }
+        .into();
+        updated.filename_prefix = castmane_core::config::sanitize_prefix(&prefix_entry.text());
+        match AppConfig::settings_path() {
+            Some(path) if updated.save(&path) => {
+                prefix_entry.set_text(&updated.filename_prefix);
+                feedback.set_text("Output settings saved.");
+            }
+            _ => feedback.set_text("Could not save output settings."),
+        }
+    });
 
     page
 }
@@ -280,7 +299,10 @@ fn build_ui(app: &Application) {
 
     let scrolled = ScrolledWindow::new();
     scrolled.set_hexpand(true);
-    scrolled.set_child(Some(&build_output_page(&window)));
+    let config = AppConfig::settings_path()
+        .map(|path| AppConfig::load(&path))
+        .unwrap_or_default();
+    scrolled.set_child(Some(&build_output_page(&window, config)));
     root.append(&scrolled);
 
     window.set_child(Some(&root));

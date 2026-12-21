@@ -58,7 +58,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 - [ ] Tabs: Studio / Capture / Audio / Region / Output / Settings, plus transport and status bar.
 - [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.
 - [ ] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior.
-- [x] Strategy: do not translate the whole UI at once. Pilot with a single tab (e.g. Output/Settings), find the gaps, then port the remaining tabs. (Pilot done: Output page in the new design — dark nav rail + content card, real folder/format/prefix controls with defaults, Browse via native FileDialog; not yet persisted/wired. Findings: gtk4-rs 0.10 needs `v4_12` feature for FileDialog/CssProvider string APIs; `select_folder` is the folder API name.)
+- [x] Strategy: do not translate the whole UI at once. Pilot with Output, then port the remaining tabs. The GTK Output page loads and saves folder, format and filename prefix through the shared AppConfig settings file. Other settings are preserved. The recorder and remaining tabs are still pending.
 
 **Exit criteria:** GTK headless tests; recording/pause/stop/replay, theme, i18n, tray and file picker behavior at parity. The old Python UI is not removed during the pilot phase.
 

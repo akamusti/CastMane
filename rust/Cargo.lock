@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-core"
-version = "0.9.24"
+version = "0.9.25"
 dependencies = [
  "nix",
  "serde_json",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-py"
-version = "0.9.24"
+version = "0.9.25"
 dependencies = [
  "castmane-core",
  "pyo3",
@@ -214,8 +214,9 @@ dependencies = [
 
 [[package]]
 name = "castmane-ui"
-version = "0.9.24"
+version = "0.9.25"
 dependencies = [
+ "castmane-core",
  "gtk4",
 ]
 
