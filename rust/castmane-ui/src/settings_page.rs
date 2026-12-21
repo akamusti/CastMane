@@ -1,7 +1,7 @@
 //! Appearance settings backed by the shared Rust theme and translation tables.
 use castmane_core::{config::AppConfig, i18n, theme};
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, DropDown, Label, Orientation};
+use gtk4::{Box as GtkBox, Button, DropDown, Entry, Label, Orientation};
 
 pub fn build(
     language: &str,
@@ -46,6 +46,36 @@ pub fn build(
     );
     card.append(&themes);
     page.append(&card);
+    let keyboard = GtkBox::new(Orientation::Vertical, 12);
+    keyboard.add_css_class("card");
+    let title = Label::new(Some(&tr("card_shortcuts")));
+    title.add_css_class("row-label");
+    title.set_halign(gtk4::Align::Start);
+    keyboard.append(&title);
+    let current = crate::load_config().settings();
+    let shortcuts: [Entry; 4] = std::array::from_fn(|index| {
+        let (key, fallback) = [
+            ("shortcut_record", "R"),
+            ("shortcut_pause", "P"),
+            ("shortcut_replay", "T"),
+            ("shortcut_folder", "F"),
+        ][index];
+        let row = GtkBox::new(Orientation::Horizontal, 8);
+        let label = Label::new(Some(&tr(key)));
+        label.set_hexpand(true);
+        label.set_halign(gtk4::Align::Start);
+        let entry = Entry::new();
+        entry.set_text(current[key].as_str().unwrap_or(fallback));
+        row.append(&label);
+        row.append(&entry);
+        keyboard.append(&row);
+        entry
+    });
+    let hint = Label::new(Some(&tr("shortcuts_hint")));
+    hint.add_css_class("row-hint");
+    hint.set_wrap(true);
+    keyboard.append(&hint);
+    page.append(&keyboard);
     let actions = GtkBox::new(Orientation::Horizontal, 10);
     let save = Button::with_label(&tr("settings_save"));
     let feedback = Label::new(None);
@@ -55,6 +85,7 @@ pub fn build(
     page.append(&actions);
     let saved = tr("settings_saved");
     let failed = tr("settings_save_failed");
+    let invalid = tr("shortcuts_invalid");
     save.connect_clicked(move |_| {
         let language = if languages.selected() == 1 {
             "tr"
@@ -65,10 +96,28 @@ pub fn build(
             .get(themes.selected() as usize)
             .copied()
             .unwrap_or("light");
-        let fields = serde_json::json!({"language": language, "theme": theme})
-            .as_object()
-            .unwrap()
-            .clone();
+        let values: Vec<String> = shortcuts
+            .iter()
+            .map(|e| e.text().trim().to_owned())
+            .collect();
+        let mut parsed = Vec::new();
+        for value in &values {
+            let Some(binding) = crate::shortcuts::parse(value) else {
+                feedback.set_text(&invalid);
+                return;
+            };
+            if value.chars().count() > 32 || parsed.contains(&binding) {
+                feedback.set_text(&invalid);
+                return;
+            }
+            parsed.push(binding);
+        }
+        let fields = serde_json::json!({"language": language, "theme": theme,
+            "shortcut_record": values[0], "shortcut_pause": values[1],
+            "shortcut_replay": values[2], "shortcut_folder": values[3]})
+        .as_object()
+        .unwrap()
+        .clone();
         if AppConfig::settings_path()
             .as_deref()
             .is_some_and(|p| AppConfig::update(p, fields))

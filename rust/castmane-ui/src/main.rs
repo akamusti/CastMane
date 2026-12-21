@@ -28,6 +28,8 @@ mod capture_page;
 mod recording;
 mod region_page;
 mod settings_page;
+mod shortcuts;
+mod tray;
 pub mod widgets;
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
@@ -476,7 +478,12 @@ fn load_config() -> AppConfig {
         .unwrap_or_default()
 }
 
-fn build_studio(window: &ApplicationWindow, language: &str) -> (GtkBox, Rc<RefCell<Studio>>) {
+fn build_studio(
+    window: &ApplicationWindow,
+    language: &str,
+    tray_available: Rc<std::cell::Cell<bool>>,
+    quitting: Rc<std::cell::Cell<bool>>,
+) -> (GtkBox, Rc<RefCell<Studio>>) {
     let page = GtkBox::new(Orientation::Vertical, 14);
     page.set_margin_top(22);
     page.set_margin_bottom(22);
@@ -552,8 +559,12 @@ fn build_studio(window: &ApplicationWindow, language: &str) -> (GtkBox, Rc<RefCe
         }
     });
     let close_studio = Rc::clone(&studio);
-    window.connect_close_request(move |_| {
+    window.connect_close_request(move |window| {
         let mut studio = close_studio.borrow_mut();
+        if studio.recording.is_some() && tray_available.get() && !quitting.get() {
+            window.set_visible(false);
+            return gtk4::glib::Propagation::Stop;
+        }
         if studio.recording.is_some() {
             studio.closing = true;
             if studio.state != StudioState::Stopping {
@@ -638,7 +649,61 @@ fn build_ui(app: &Application) {
     let scrolled = ScrolledWindow::new();
     scrolled.set_hexpand(true);
     let stack = gtk4::Stack::new();
-    let (studio_page, studio) = build_studio(&window, &language);
+    let tray_available = Rc::new(std::cell::Cell::new(false));
+    let quitting = Rc::new(std::cell::Cell::new(false));
+    let (studio_page, studio) = build_studio(
+        &window,
+        &language,
+        Rc::clone(&tray_available),
+        Rc::clone(&quitting),
+    );
+    shortcuts::attach(&window, Rc::clone(&studio));
+    let mut tray = tray::Tray::start(&language);
+    let tray_window = window.downgrade();
+    let tray_studio = Rc::clone(&studio);
+    gtk4::glib::timeout_add_local(Duration::from_millis(100), move || {
+        let Some(window) = tray_window.upgrade() else {
+            return gtk4::glib::ControlFlow::Break;
+        };
+        let _connection_is_alive = tray.connection.is_some();
+        for event in tray.events.try_iter() {
+            match event {
+                tray::Event::Ready(connection) => {
+                    tray.connection = Some(connection);
+                    tray_available.set(true);
+                }
+                tray::Event::Show => window.present(),
+                tray::Event::ToggleVisibility => {
+                    if window.is_visible() {
+                        window.set_visible(false);
+                    } else {
+                        window.present();
+                    }
+                }
+                tray::Event::Record => {
+                    if tray_studio.borrow().state == StudioState::Idle {
+                        let button = tray_studio.borrow().record.widget().clone();
+                        button.emit_clicked();
+                    }
+                }
+                tray::Event::Stop => {
+                    if matches!(
+                        tray_studio.borrow().state,
+                        StudioState::Recording | StudioState::Paused | StudioState::Starting
+                    ) {
+                        let button = tray_studio.borrow().record.widget().clone();
+                        button.emit_clicked();
+                    }
+                }
+                tray::Event::Folder => shortcuts::open_folder(),
+                tray::Event::Quit => {
+                    quitting.set(true);
+                    window.close();
+                }
+            }
+        }
+        gtk4::glib::ControlFlow::Continue
+    });
     stack.add_named(&studio_page, Some("studio"));
     stack.add_named(&capture_page::build(&language), Some("capture"));
     stack.add_named(&audio_page::build(&language), Some("audio"));
