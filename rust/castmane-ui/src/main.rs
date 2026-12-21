@@ -23,6 +23,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use widgets::{RecordButton, RecordButtonState, SegmentedControl, StatusDot, StatusDotState};
 
+mod audio_page;
+mod capture_page;
 mod recording;
 pub mod widgets;
 
@@ -117,7 +119,7 @@ fn nav_item(label: &str, active: bool, enabled: bool) -> Button {
     b
 }
 
-fn build_sidebar() -> (GtkBox, Button, Button) {
+fn build_sidebar(language: &str) -> (GtkBox, Vec<(&'static str, Button)>) {
     let sidebar = GtkBox::new(Orientation::Vertical, 2);
     sidebar.add_css_class("sidebar");
     sidebar.set_width_request(168);
@@ -141,19 +143,26 @@ fn build_sidebar() -> (GtkBox, Button, Button) {
     tag.set_margin_bottom(14);
     sidebar.append(&tag);
 
-    let studio = nav_item("Studio", true, true);
-    let output = nav_item("Output", false, true);
-    for item in [
-        studio.clone(),
-        nav_item("Capture", false, false),
-        nav_item("Audio", false, false),
-        nav_item("Region", false, false),
-        output.clone(),
-        nav_item("Settings", false, false),
+    let mut navigation = Vec::new();
+    for (name, key, enabled) in [
+        ("studio", "tab_studio", true),
+        ("capture", "tab_capture", true),
+        ("audio", "tab_audio", true),
+        ("region", "tab_region", false),
+        ("output", "tab_output", true),
+        ("settings", "tab_settings", false),
     ] {
+        let item = nav_item(
+            &castmane_core::i18n::get(key, language),
+            name == "studio",
+            enabled,
+        );
         sidebar.append(&item);
+        if enabled {
+            navigation.push((name, item));
+        }
     }
-    (sidebar, studio, output)
+    (sidebar, navigation)
 }
 
 fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
@@ -269,7 +278,8 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
             feedback.set_text("Choose an output folder.");
             return;
         }
-        let mut updated = config.clone();
+        // Read the latest document so saving Output retains changes from other tabs.
+        let mut updated = load_config();
         updated.output_dir = std::path::PathBuf::from(dir.as_str());
         updated.output_format = if format.selected_index() == 1 {
             "mkv"
@@ -559,31 +569,35 @@ fn build_ui(app: &Application) {
 
     let root = GtkBox::new(Orientation::Horizontal, 0);
     root.add_css_class("content");
-    let (sidebar, studio_button, output_button) = build_sidebar();
+    let config = load_config();
+    let language = config.settings()["language"]
+        .as_str()
+        .unwrap_or("en")
+        .to_owned();
+    let (sidebar, navigation) = build_sidebar(&language);
     root.append(&sidebar);
 
     let scrolled = ScrolledWindow::new();
     scrolled.set_hexpand(true);
     let stack = gtk4::Stack::new();
     stack.add_named(&build_studio(&window), Some("studio"));
-    stack.add_named(&build_output_page(&window, load_config()), Some("output"));
+    stack.add_named(&capture_page::build(&language), Some("capture"));
+    stack.add_named(&audio_page::build(&language), Some("audio"));
+    stack.add_named(&build_output_page(&window, config), Some("output"));
     stack.set_visible_child_name("studio");
     scrolled.set_child(Some(&stack));
-    let studio_nav = studio_button.clone();
-    let output_nav = output_button.clone();
-    let studio_stack = stack.clone();
-    studio_button.connect_clicked(move |_| {
-        studio_stack.set_visible_child_name("studio");
-        studio_nav.add_css_class("active");
-        output_nav.remove_css_class("active");
-    });
-    let studio_nav = studio_button.clone();
-    let output_nav = output_button.clone();
-    output_button.connect_clicked(move |_| {
-        stack.set_visible_child_name("output");
-        studio_nav.remove_css_class("active");
-        output_nav.add_css_class("active");
-    });
+    for (name, button) in &navigation {
+        let name = *name;
+        let stack = stack.clone();
+        let buttons: Vec<_> = navigation.iter().map(|(_, b)| b.clone()).collect();
+        button.connect_clicked(move |active| {
+            stack.set_visible_child_name(name);
+            for button in &buttons {
+                button.remove_css_class("active");
+            }
+            active.add_css_class("active");
+        });
+    }
     root.append(&scrolled);
 
     window.set_child(Some(&root));

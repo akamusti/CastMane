@@ -117,15 +117,146 @@ impl AppConfig {
             "filename_prefix".into(),
             Value::from(sanitize_prefix(&self.filename_prefix)),
         );
-        let Ok(bytes) = serde_json::to_vec_pretty(&document) else {
+        write_document(path, &document)
+    }
+}
+
+fn write_document(path: &Path, document: &Map<String, Value>) -> bool {
+    let Ok(bytes) = serde_json::to_vec_pretty(document) else {
+        return false;
+    };
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if std::fs::create_dir_all(parent).is_err() {
             return false;
-        };
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            if std::fs::create_dir_all(parent).is_err() {
-                return false;
-            }
         }
-        std::fs::write(path, bytes).is_ok()
+    }
+    std::fs::write(path, bytes).is_ok()
+}
+
+/// Audio settings shared with the Python recorder and both GTK backends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioSettings {
+    pub enabled: bool,
+    pub mode: String,
+    pub mic_source: String,
+    pub desktop_source: String,
+    pub mic_gain: f64,
+    pub desktop_gain: f64,
+}
+
+impl AudioSettings {
+    pub fn load(path: &Path) -> Self {
+        let settings = AppConfig::load(path).settings();
+        let gain = |key: &str| settings[key].as_f64().unwrap_or(1.0);
+        let (mic_gain, desktop_gain) =
+            audio::effective_gains(gain("audio_gain"), gain("mic_gain"), gain("desktop_gain"));
+        Self {
+            enabled: settings["audio_enabled"].as_bool().unwrap_or(false),
+            mode: audio::normalize_audio_mode(settings["audio_mode"].as_str().unwrap_or("mic")),
+            mic_source: settings["audio_source"].as_str().unwrap_or("auto").into(),
+            desktop_source: settings["audio_desktop_source"]
+                .as_str()
+                .unwrap_or("auto")
+                .into(),
+            mic_gain,
+            desktop_gain,
+        }
+    }
+
+    /// Update only audio keys in the latest document, preserving other pages.
+    pub fn save(&self, path: &Path) -> bool {
+        let mut document = AppConfig::load(path).document;
+        let source = |s: &str| {
+            if s.trim().is_empty() {
+                "auto".to_string()
+            } else {
+                s.trim().to_string()
+            }
+        };
+        document.insert("audio_enabled".into(), Value::from(self.enabled));
+        document.insert(
+            "audio_mode".into(),
+            Value::from(audio::normalize_audio_mode(&self.mode)),
+        );
+        document.insert("audio_source".into(), Value::from(source(&self.mic_source)));
+        document.insert(
+            "audio_desktop_source".into(),
+            Value::from(source(&self.desktop_source)),
+        );
+        // The per-source gains now contain the complete mixer settings.
+        document.insert("audio_gain".into(), Value::from(1.0));
+        document.insert(
+            "mic_gain".into(),
+            Value::from(audio::clamp_gain(self.mic_gain)),
+        );
+        document.insert(
+            "desktop_gain".into(),
+            Value::from(audio::clamp_gain(self.desktop_gain)),
+        );
+        write_document(path, &document)
+    }
+}
+
+/// Capture options shared with the Python UI and recording backends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureSettings {
+    pub mode: String,
+    pub window_id: i64,
+    pub quality: String,
+    pub fps: i64,
+    pub bitrate_kbps: i64,
+    pub show_cursor: bool,
+}
+
+impl CaptureSettings {
+    pub fn load(path: &Path) -> Self {
+        let s = AppConfig::load(path).settings();
+        Self {
+            mode: match s["capture_mode"].as_str() {
+                Some("window") => "window",
+                Some("ask") => "ask",
+                _ => "fullscreen",
+            }
+            .into(),
+            window_id: s["window_id"].as_i64().unwrap_or(0),
+            quality: s["quality_preset"].as_str().unwrap_or("balanced").into(),
+            fps: s["fps"].as_i64().unwrap_or(30),
+            bitrate_kbps: s["video_bitrate_kbps"].as_i64().unwrap_or(8000),
+            show_cursor: s["show_cursor"].as_bool().unwrap_or(true),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> bool {
+        let mut document = AppConfig::load(path).document;
+        let mode = match self.mode.as_str() {
+            "window" => "window",
+            "ask" => "ask",
+            _ => "fullscreen",
+        };
+        let (quality, fps, bitrate) = match self.quality.as_str() {
+            "draft" => ("draft", 24, 4000),
+            "high" => ("high", 60, 16000),
+            "custom" => (
+                "custom",
+                self.fps.clamp(FPS_MIN, FPS_MAX),
+                self.bitrate_kbps.clamp(BITRATE_MIN_KBPS, BITRATE_MAX_KBPS),
+            ),
+            _ => ("balanced", 30, 8000),
+        };
+        document.insert("capture_mode".into(), Value::from(mode));
+        document.insert(
+            "window_id".into(),
+            Value::from(if mode == "window" {
+                self.window_id.max(0)
+            } else {
+                0
+            }),
+        );
+        document.insert("quality_preset".into(), Value::from(quality));
+        document.insert("fps".into(), Value::from(fps));
+        document.insert("video_bitrate_kbps".into(), Value::from(bitrate));
+        document.insert("show_cursor".into(), Value::from(self.show_cursor));
+        write_document(path, &document)
     }
 }
 
@@ -309,6 +440,7 @@ fn defaults() -> Map<String, Value> {
     put("fps", Value::from(30));
     put("video_bitrate_kbps", Value::from(8000));
     put("capture_mode", Value::String("fullscreen".into()));
+    put("window_id", Value::from(0));
     for k in ["region_x", "region_y", "region_w", "region_h"] {
         put(k, Value::from(0));
     }
@@ -432,6 +564,10 @@ pub fn parse_settings(text: &str) -> Value {
         "capture_mode",
         Value::String(str_field(obj, "capture_mode", "fullscreen")),
     );
+    set(
+        "window_id",
+        Value::from(get(obj, "window_id").and_then(py_int).unwrap_or(0).max(0)),
+    );
     for k in ["region_x", "region_y", "region_w", "region_h"] {
         set(k, Value::from(get(obj, k).and_then(py_int).unwrap_or(0)));
     }
@@ -521,6 +657,49 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ))
+    }
+
+    #[test]
+    fn audio_and_capture_preserve_each_other_and_output() {
+        let dir = test_dir();
+        let path = dir.join("settings.json");
+        let mut output = AppConfig::default();
+        output.filename_prefix = "kept".into();
+        assert!(output.save(&path));
+        let mut audio = AudioSettings::load(&path);
+        audio.enabled = true;
+        audio.mode = "both".into();
+        audio.mic_gain = 9.0;
+        audio.desktop_gain = 0.5;
+        audio.mic_source = " usb-mic ".into();
+        assert!(audio.save(&path));
+        let mut capture = CaptureSettings::load(&path);
+        capture.mode = "window".into();
+        capture.window_id = 291;
+        capture.quality = "custom".into();
+        capture.fps = 90;
+        capture.bitrate_kbps = 999999;
+        capture.show_cursor = false;
+        assert!(capture.save(&path));
+        let audio = AudioSettings::load(&path);
+        assert_eq!(audio.mode, "both");
+        assert_eq!(audio.mic_source, "usb-mic");
+        assert_eq!(audio.mic_gain, 5.0);
+        assert_eq!(audio.desktop_gain, 0.5);
+        let mut capture = CaptureSettings::load(&path);
+        assert_eq!(capture.window_id, 291);
+        assert_eq!(capture.fps, 90);
+        assert_eq!(capture.bitrate_kbps, BITRATE_MAX_KBPS);
+        assert!(!capture.show_cursor);
+        capture.mode = "ask".into();
+        capture.quality = "high".into();
+        assert!(capture.save(&path));
+        let capture = CaptureSettings::load(&path);
+        assert_eq!(capture.window_id, 0);
+        assert_eq!((capture.fps, capture.bitrate_kbps), (60, 16000));
+        assert_eq!(AppConfig::load(&path).filename_prefix, "kept");
+        assert_eq!(AudioSettings::load(&path).mode, "both");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

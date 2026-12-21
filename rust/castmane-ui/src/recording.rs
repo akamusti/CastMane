@@ -1,6 +1,6 @@
 //! Background recording lifecycle. The GTK thread only sends commands and
 //! receives events, including while the portal dialog or encoder is stopping.
-use castmane_core::{config::AppConfig, finalize_part, portal, proc, x11};
+use castmane_core::{audio, config::AppConfig, finalize_part, portal, proc, x11};
 use castmane_portal::PortalSession;
 use serde_json::Value;
 use std::io;
@@ -64,7 +64,7 @@ fn boolean(settings: &Value, key: &str, fallback: bool) -> bool {
     settings[key].as_bool().unwrap_or(fallback)
 }
 
-fn wayland_session() -> bool {
+pub(crate) fn wayland_session() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
         || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
 }
@@ -77,8 +77,8 @@ fn part_path(path: &Path) -> PathBuf {
 
 fn desktop_source(settings: &Value) -> String {
     let source = string(settings, "audio_desktop_source", "auto");
-    if source != "auto" && source != "default" && !source.is_empty() {
-        return source;
+    if !audio::DESKTOP_ALIASES.contains(&source.trim().to_lowercase().as_str()) {
+        return audio::resolve_desktop_source(&source, "");
     }
     let output = Command::new("pactl")
         .args(["list", "short", "sources"])
@@ -86,19 +86,41 @@ fn desktop_source(settings: &Value) -> String {
         .ok();
     output
         .and_then(|out| String::from_utf8(out.stdout).ok())
-        .and_then(|text| {
-            text.lines()
-                .filter_map(|line| line.split_whitespace().nth(1))
-                .find(|name| name.ends_with(".monitor"))
-                .map(str::to_owned)
+        .map(|text| {
+            let sources: Vec<String> = text
+                .lines()
+                .filter_map(|line| line.split_whitespace().nth(1).map(str::to_owned))
+                .collect();
+            audio::detect_monitor_source(&sources)
         })
         .unwrap_or_default()
 }
 
 fn mic_source(settings: &Value) -> String {
-    match string(settings, "audio_source", "auto").as_str() {
-        "" | "auto" | "default" | "mic" => "default".into(),
-        source => source.into(),
+    audio::resolve_mic_source(&string(settings, "audio_source", "auto"))
+}
+
+fn portal_source_types(mode: &str) -> u32 {
+    match mode {
+        "window" => 2,
+        "ask" => 3,
+        _ => 1,
+    }
+}
+
+fn x11_capture_geometry(settings: &Value, mode: &str) -> Result<(i64, i64, i64, i64, i64), String> {
+    let window = integer(settings, "window_id", 0);
+    match mode {
+        "window" if window > 0 && window <= u32::MAX as i64 => Ok((window, 0, 0, 0, 0)),
+        "window" => Err("Choose an X11 window in Capture settings.".into()),
+        "ask" => Ok((0, 0, 0, 0, 0)),
+        _ => Ok((
+            0,
+            integer(settings, "region_x", 0),
+            integer(settings, "region_y", 0),
+            integer(settings, "region_w", 0),
+            integer(settings, "region_h", 0),
+        )),
     }
 }
 
@@ -124,6 +146,11 @@ fn run(
         return Err("A recording with this name already exists. Try again.".into());
     }
     let audio_enabled = boolean(&settings, "audio_enabled", false);
+    let (mic_gain, desk_gain) = audio::effective_gains(
+        number(&settings, "audio_gain", 1.0),
+        number(&settings, "mic_gain", 1.0),
+        number(&settings, "desktop_gain", 1.0),
+    );
     let audio_mode = string(&settings, "audio_mode", "mic");
     let mic = mic_source(&settings);
     let desktop = if audio_enabled && (audio_mode == "desktop" || audio_mode == "both") {
@@ -135,11 +162,8 @@ fn run(
     let mut fd: Option<OwnedFd> = None;
     let argv = if wayland {
         let mut portal_session = PortalSession::new()?;
-        let source_types = match settings["capture_mode"].as_str() {
-            Some("window") => 2,
-            Some("ask") => 3,
-            _ => 1,
-        };
+        let source_types =
+            portal_source_types(settings["capture_mode"].as_str().unwrap_or("fullscreen"));
         let cursor = if boolean(&settings, "show_cursor", true) {
             2
         } else {
@@ -156,8 +180,8 @@ fn run(
             audio_mode,
             mic_source: mic,
             desktop_source: desktop,
-            mic_gain: number(&settings, "mic_gain", 1.0),
-            desk_gain: number(&settings, "desktop_gain", 1.0),
+            mic_gain,
+            desk_gain,
             audio_bitrate_bps: 128_000,
             video_bitrate_bps: integer(&settings, "video_bitrate_kbps", 8000) * 1000,
             ..Default::default()
@@ -168,13 +192,17 @@ fn run(
         argv.insert(1, "-e".into()); // Send EOS on SIGINT so the muxer finishes.
         argv
     } else {
+        let mode = string(&settings, "capture_mode", "fullscreen");
+        let (window_id, region_x, region_y, region_w, region_h) =
+            x11_capture_geometry(&settings, &mode)?;
         let spec = x11::X11CmdSpec {
             show_cursor: boolean(&settings, "show_cursor", true),
-            region_x: integer(&settings, "region_x", 0),
-            region_y: integer(&settings, "region_y", 0),
-            region_w: integer(&settings, "region_w", 0),
-            region_h: integer(&settings, "region_h", 0),
-            capture_mode: string(&settings, "capture_mode", "fullscreen"),
+            window_id,
+            region_x,
+            region_y,
+            region_w,
+            region_h,
+            capture_mode: mode,
             display: std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into()),
             fps: integer(&settings, "fps", 30),
             interactive: true,
@@ -183,15 +211,25 @@ fn run(
             mic_source: mic,
             desktop_source: desktop,
             audio_bitrate_kbps: 128,
-            mic_gain: number(&settings, "mic_gain", 1.0),
-            desk_gain: number(&settings, "desktop_gain", 1.0),
+            mic_gain,
+            desk_gain,
             video_codec: "libopenh264".into(),
             movflags: "frag_keyframe+empty_moov+default_base_moof".into(),
             output_format: config.output_format.clone(),
             tmp_path: tmp.to_string_lossy().into_owned(),
             ..Default::default()
         };
-        x11::build_cmd(&spec)
+        let mut argv = x11::build_cmd(&spec);
+        if let Some(index) = argv.iter().position(|arg| arg == "-pix_fmt") {
+            argv.splice(
+                index..index,
+                [
+                    "-b:v".into(),
+                    format!("{}k", integer(&settings, "video_bitrate_kbps", 8000)),
+                ],
+            );
+        }
+        argv
     };
 
     // A stop requested while the share dialog was open cancels the start.
@@ -329,6 +367,28 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_modes_select_portal_and_x11_inputs() {
+        let settings = serde_json::json!({"window_id": 123, "region_x": 10, "region_y": 20,
+            "region_w": 640, "region_h": 480});
+        assert_eq!(portal_source_types("fullscreen"), 1);
+        assert_eq!(portal_source_types("window"), 2);
+        assert_eq!(portal_source_types("ask"), 3);
+        assert_eq!(
+            x11_capture_geometry(&settings, "fullscreen").unwrap(),
+            (0, 10, 20, 640, 480)
+        );
+        assert_eq!(
+            x11_capture_geometry(&settings, "window").unwrap(),
+            (123, 0, 0, 0, 0)
+        );
+        assert_eq!(
+            x11_capture_geometry(&settings, "ask").unwrap(),
+            (0, 0, 0, 0, 0)
+        );
+        assert!(x11_capture_geometry(&Value::Null, "window").is_err());
+    }
 
     #[test]
     fn part_is_in_same_directory_and_timestamp_is_formatted() {
