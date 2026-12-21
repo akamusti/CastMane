@@ -10,11 +10,11 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "castmane-core"
-version = "0.9.13"
+version = "0.9.14"
 
 [[package]]
 name = "castmane-py"
-version = "0.9.13"
+version = "0.9.14"
 dependencies = [
  "castmane-core",
  "pyo3",

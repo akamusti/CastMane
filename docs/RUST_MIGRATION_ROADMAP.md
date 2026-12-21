@@ -25,7 +25,7 @@ Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation bu
 
 Scope: `src/castmane/recorder.py` (392), `src/castmane/backends/portal.py` (641), `src/castmane/backends/__init__.py` (23).
 
-- [x] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are. (Done in Phase 0's PR: implemented in `castmane-core` and exposed via `castmane._core`; wiring `recorder.py` to call it is the follow-up.)
+- [x] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are. (Implemented in `castmane-core`, exposed via `castmane._core`, and wired into `recorder.py` with a Python fallback when the extension is absent.)
 - [ ] Port `FfmpegX11Recorder` to `std::process::Command` (arguments as a list, no `shell`) and the signal order to `nix`.
 - [ ] Port `PortalRecorder` to `zbus` for ScreenCast D-Bus; keep runtime signature discovery (session_handle type, `Start` argument order — no hardcoding); keep `gst-launch` as a subprocess.
 - [ ] Backend selection stays `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE`; no manual override.

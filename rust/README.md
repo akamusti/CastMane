@@ -5,8 +5,8 @@ Plan: [`../docs/RUST_MIGRATION_ROADMAP.md`](../docs/RUST_MIGRATION_ROADMAP.md).
 - `castmane-core/` — pure Rust crash-safe core (`.part` finalize/recovery
   helpers ported from `src/castmane/recorder.py`, zero dependencies).
 - `castmane-py/` — PyO3 bridge exposing the core as `castmane._core`
-  (abi3, Python ≥ 3.10). Nothing calls it yet; `recorder.py` stays
-  authoritative until the wiring PR.
+  (abi3, Python ≥ 3.10). `recorder.py` delegates the `.part` helpers to
+  it when importable and falls back to pure Python otherwise.
 
 ## Build & test
 
