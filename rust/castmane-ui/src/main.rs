@@ -18,8 +18,12 @@ use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation,
     ScrolledWindow,
 };
-use widgets::SegmentedControl;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use widgets::{RecordButton, RecordButtonState, SegmentedControl, StatusDot, StatusDotState};
 
+mod recording;
 pub mod widgets;
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
@@ -113,7 +117,7 @@ fn nav_item(label: &str, active: bool, enabled: bool) -> Button {
     b
 }
 
-fn build_sidebar() -> GtkBox {
+fn build_sidebar() -> (GtkBox, Button, Button) {
     let sidebar = GtkBox::new(Orientation::Vertical, 2);
     sidebar.add_css_class("sidebar");
     sidebar.set_width_request(168);
@@ -137,17 +141,19 @@ fn build_sidebar() -> GtkBox {
     tag.set_margin_bottom(14);
     sidebar.append(&tag);
 
-    for (label, active, enabled) in [
-        ("Studio", false, false),
-        ("Capture", false, false),
-        ("Audio", false, false),
-        ("Region", false, false),
-        ("Output", true, true),
-        ("Settings", false, false),
+    let studio = nav_item("Studio", true, true);
+    let output = nav_item("Output", false, true);
+    for item in [
+        studio.clone(),
+        nav_item("Capture", false, false),
+        nav_item("Audio", false, false),
+        nav_item("Region", false, false),
+        output.clone(),
+        nav_item("Settings", false, false),
     ] {
-        sidebar.append(&nav_item(label, active, enabled));
+        sidebar.append(&item);
     }
-    sidebar
+    (sidebar, studio, output)
 }
 
 fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
@@ -284,6 +290,264 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     page
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum StudioState {
+    Idle,
+    Starting,
+    Recording,
+    Paused,
+    Stopping,
+}
+
+#[derive(Default)]
+struct Elapsed {
+    total: Duration,
+    since: Option<Instant>,
+}
+
+impl Elapsed {
+    fn resume(&mut self) {
+        if self.since.is_none() {
+            self.since = Some(Instant::now());
+        }
+    }
+
+    fn pause(&mut self) {
+        if let Some(since) = self.since.take() {
+            self.total += since.elapsed();
+        }
+    }
+
+    fn seconds(&self) -> u64 {
+        (self.total + self.since.map(|s| s.elapsed()).unwrap_or_default()).as_secs()
+    }
+}
+
+fn format_elapsed(seconds: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
+struct Studio {
+    state: StudioState,
+    recording: Option<recording::Recording>,
+    elapsed: Elapsed,
+    record: RecordButton,
+    pause: Button,
+    status: StatusDot,
+    timer: Label,
+    message: Label,
+    closing: bool,
+}
+
+impl Studio {
+    fn render(&mut self) {
+        let (button, label, dot, status) = match self.state {
+            StudioState::Idle => (
+                RecordButtonState::Idle,
+                "Record",
+                StatusDotState::Idle,
+                "Idle",
+            ),
+            StudioState::Starting => (
+                RecordButtonState::Idle,
+                "Cancel",
+                StatusDotState::Idle,
+                "Starting",
+            ),
+            StudioState::Recording => (
+                RecordButtonState::Recording,
+                "Stop",
+                StatusDotState::Recording,
+                "Recording",
+            ),
+            StudioState::Paused => (
+                RecordButtonState::Paused,
+                "Stop",
+                StatusDotState::Paused,
+                "Paused",
+            ),
+            StudioState::Stopping => (
+                RecordButtonState::Recording,
+                "Stopping…",
+                StatusDotState::Idle,
+                "Stopping",
+            ),
+        };
+        self.record.set_state(button, label);
+        self.record
+            .widget()
+            .set_sensitive(self.state != StudioState::Stopping);
+        self.pause.set_sensitive(matches!(
+            self.state,
+            StudioState::Recording | StudioState::Paused
+        ));
+        self.pause.set_label(if self.state == StudioState::Paused {
+            "Resume"
+        } else {
+            "Pause"
+        });
+        self.status.set_state(dot, status);
+        self.timer.set_text(&format_elapsed(self.elapsed.seconds()));
+    }
+
+    fn stop(&mut self) {
+        if let Some(recording) = &self.recording {
+            let _ = recording.commands.send(recording::CommandMessage::Stop);
+            self.elapsed.pause();
+            self.state = StudioState::Stopping;
+            self.render();
+        }
+    }
+}
+
+fn load_config() -> AppConfig {
+    AppConfig::settings_path()
+        .map(|path| AppConfig::load(&path))
+        .unwrap_or_default()
+}
+
+fn build_studio(window: &ApplicationWindow) -> GtkBox {
+    let page = GtkBox::new(Orientation::Vertical, 14);
+    page.set_margin_top(22);
+    page.set_margin_bottom(22);
+    page.set_margin_start(26);
+    page.set_margin_end(26);
+    page.set_valign(gtk4::Align::Start);
+    let title = Label::new(Some("Studio"));
+    title.add_css_class("page-title");
+    title.set_halign(gtk4::Align::Start);
+    page.append(&title);
+    let card = GtkBox::new(Orientation::Vertical, 14);
+    card.add_css_class("card");
+    let record = RecordButton::new(RecordButtonState::Idle, "Record");
+    let pause = Button::with_label("Pause");
+    let status = StatusDot::new(StatusDotState::Idle, "Idle");
+    let timer = Label::new(Some("00:00:00"));
+    timer.add_css_class("page-title");
+    timer.set_halign(gtk4::Align::Start);
+    card.append(&timer);
+    card.append(status.widget());
+    let controls = GtkBox::new(Orientation::Horizontal, 8);
+    controls.append(record.widget());
+    controls.append(&pause);
+    card.append(&controls);
+    let message = Label::new(None);
+    message.add_css_class("row-hint");
+    message.set_halign(gtk4::Align::Start);
+    message.set_wrap(true);
+    card.append(&message);
+    page.append(&card);
+
+    let studio = Rc::new(RefCell::new(Studio {
+        state: StudioState::Idle,
+        recording: None,
+        elapsed: Elapsed::default(),
+        record,
+        pause: pause.clone(),
+        status,
+        timer,
+        message,
+        closing: false,
+    }));
+    studio.borrow_mut().render();
+    let record_widget = studio.borrow().record.widget().clone();
+    let record_studio = Rc::clone(&studio);
+    record_widget.connect_clicked(move |_| {
+        let mut studio = record_studio.borrow_mut();
+        match studio.state {
+            StudioState::Idle => {
+                studio.elapsed = Elapsed::default();
+                studio.message.set_text("");
+                studio.recording = Some(recording::Recording::start(load_config()));
+                studio.state = StudioState::Starting;
+                studio.render();
+            }
+            StudioState::Starting | StudioState::Recording | StudioState::Paused => studio.stop(),
+            StudioState::Stopping => {}
+        }
+    });
+    let pause_studio = Rc::clone(&studio);
+    pause.connect_clicked(move |_| {
+        let studio = pause_studio.borrow();
+        if let Some(recording) = &studio.recording {
+            let command = match studio.state {
+                StudioState::Recording => Some(recording::CommandMessage::Pause),
+                StudioState::Paused => Some(recording::CommandMessage::Resume),
+                _ => None,
+            };
+            if let Some(command) = command {
+                let _ = recording.commands.send(command);
+            }
+        }
+    });
+    let close_studio = Rc::clone(&studio);
+    window.connect_close_request(move |_| {
+        let mut studio = close_studio.borrow_mut();
+        if studio.recording.is_some() {
+            studio.closing = true;
+            if studio.state != StudioState::Stopping {
+                studio.stop();
+            }
+            gtk4::glib::Propagation::Stop
+        } else {
+            gtk4::glib::Propagation::Proceed
+        }
+    });
+    let window = window.downgrade();
+    gtk4::glib::timeout_add_local(Duration::from_millis(100), move || {
+        let Some(window) = window.upgrade() else {
+            return gtk4::glib::ControlFlow::Break;
+        };
+        let mut studio = studio.borrow_mut();
+        let events: Vec<_> = studio
+            .recording
+            .as_ref()
+            .map(|r| r.events.try_iter().collect())
+            .unwrap_or_default();
+        for event in events {
+            match event {
+                recording::Event::Started if studio.state == StudioState::Starting => {
+                    studio.state = StudioState::Recording;
+                    studio.elapsed.resume();
+                }
+                recording::Event::Paused if studio.state == StudioState::Recording => {
+                    studio.elapsed.pause();
+                    studio.state = StudioState::Paused;
+                }
+                recording::Event::Resumed if studio.state == StudioState::Paused => {
+                    studio.elapsed.resume();
+                    studio.state = StudioState::Recording;
+                }
+                recording::Event::Finished(result) => {
+                    studio.elapsed.pause();
+                    studio.recording = None;
+                    studio.state = StudioState::Idle;
+                    studio.message.set_text(&match result {
+                        Ok(path) => format!("Saved: {}", path.display()),
+                        Err(error) => error,
+                    });
+                }
+                _ => {}
+            }
+        }
+        studio.render();
+        let close = studio.closing && studio.recording.is_none();
+        drop(studio);
+        if close {
+            window.close();
+            gtk4::glib::ControlFlow::Break
+        } else {
+            gtk4::glib::ControlFlow::Continue
+        }
+    });
+    page
+}
+
 fn build_ui(app: &Application) {
     load_css();
     let window = ApplicationWindow::builder()
@@ -295,14 +559,31 @@ fn build_ui(app: &Application) {
 
     let root = GtkBox::new(Orientation::Horizontal, 0);
     root.add_css_class("content");
-    root.append(&build_sidebar());
+    let (sidebar, studio_button, output_button) = build_sidebar();
+    root.append(&sidebar);
 
     let scrolled = ScrolledWindow::new();
     scrolled.set_hexpand(true);
-    let config = AppConfig::settings_path()
-        .map(|path| AppConfig::load(&path))
-        .unwrap_or_default();
-    scrolled.set_child(Some(&build_output_page(&window, config)));
+    let stack = gtk4::Stack::new();
+    stack.add_named(&build_studio(&window), Some("studio"));
+    stack.add_named(&build_output_page(&window, load_config()), Some("output"));
+    stack.set_visible_child_name("studio");
+    scrolled.set_child(Some(&stack));
+    let studio_nav = studio_button.clone();
+    let output_nav = output_button.clone();
+    let studio_stack = stack.clone();
+    studio_button.connect_clicked(move |_| {
+        studio_stack.set_visible_child_name("studio");
+        studio_nav.add_css_class("active");
+        output_nav.remove_css_class("active");
+    });
+    let studio_nav = studio_button.clone();
+    let output_nav = output_button.clone();
+    output_button.connect_clicked(move |_| {
+        stack.set_visible_child_name("output");
+        studio_nav.remove_css_class("active");
+        output_nav.add_css_class("active");
+    });
     root.append(&scrolled);
 
     window.set_child(Some(&root));
@@ -323,4 +604,30 @@ fn main() {
     let app = Application::new(Some(APP_ID), Default::default());
     app.connect_activate(build_ui);
     app.run_with_args(&[] as &[&str]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_freezes_while_paused() {
+        let mut elapsed = Elapsed::default();
+        elapsed.resume();
+        std::thread::sleep(Duration::from_millis(20));
+        elapsed.pause();
+        let frozen = elapsed.total;
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(elapsed.total, frozen);
+        assert!(elapsed.since.is_none());
+        elapsed.resume();
+        assert!(elapsed.since.is_some());
+    }
+
+    #[test]
+    fn elapsed_formats_hours_without_wrapping() {
+        assert_eq!(format_elapsed(0), "00:00:00");
+        assert_eq!(format_elapsed(3661), "01:01:01");
+        assert_eq!(format_elapsed(360000), "100:00:00");
+    }
 }
