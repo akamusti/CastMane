@@ -1,4 +1,4 @@
-//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 183 keys each).
+//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 193 keys each).
 //! Regenerate by dumping STRINGS through the same table format; do not hand-edit.
 
 pub static EN: &[(&str, &str)] = &[
@@ -11,6 +11,9 @@ pub static EN: &[(&str, &str)] = &[
     ("audio_mode_desktop_hint", "Record system sound via a .monitor device."),
     ("audio_mode_mic", "Mic"),
     ("audio_mode_mic_hint", "Record the microphone via the default source."),
+    ("audio_save", "Save audio settings"),
+    ("audio_save_failed", "Could not save audio settings."),
+    ("audio_saved", "Audio settings saved."),
     ("autostop_hint", "Stop automatically after N minutes. 0 = off."),
     ("autostop_minutes", "min (0 = off)"),
     ("backend_line", "Backend: {name}"),
@@ -23,6 +26,13 @@ pub static EN: &[(&str, &str)] = &[
     ("camera_pos_tr", "Top right"),
     ("camera_preview_off", "Camera off"),
     ("camera_unavailable", "Camera unavailable"),
+    ("capture_pick_failed", "Could not select a window. Check that xwininfo is installed."),
+    ("capture_pick_window", "Pick window"),
+    ("capture_save", "Save capture settings"),
+    ("capture_save_failed", "Could not save capture settings."),
+    ("capture_saved", "Capture settings saved."),
+    ("capture_window_hint", "Click a window after choosing Pick window, or enter its X11 ID."),
+    ("capture_window_id", "X11 window ID"),
     ("card_automation", "Automation"),
     ("card_camera", "Camera"),
     ("card_controls", "Controls"),
@@ -197,6 +207,9 @@ pub static TR: &[(&str, &str)] = &[
     ("audio_mode_desktop_hint", "Sistem sesini bir .monitor cihazından kaydet."),
     ("audio_mode_mic", "Mikrofon"),
     ("audio_mode_mic_hint", "Mikrofonu varsayılan kaynaktan kaydet."),
+    ("audio_save", "Ses ayarlarını kaydet"),
+    ("audio_save_failed", "Ses ayarları kaydedilemedi."),
+    ("audio_saved", "Ses ayarları kaydedildi."),
     ("autostop_hint", "N dakika sonra otomatik durdur. 0 = kapalı."),
     ("autostop_minutes", "dk (0 = kapalı)"),
     ("backend_line", "Backend: {name}"),
@@ -209,6 +222,13 @@ pub static TR: &[(&str, &str)] = &[
     ("camera_pos_tr", "Sağ üst"),
     ("camera_preview_off", "Kamera kapalı"),
     ("camera_unavailable", "Kamera kullanılamıyor"),
+    ("capture_pick_failed", "Pencere seçilemedi. xwininfo kurulumunu kontrol edin."),
+    ("capture_pick_window", "Pencere seç"),
+    ("capture_save", "Yakalama ayarlarını kaydet"),
+    ("capture_save_failed", "Yakalama ayarları kaydedilemedi."),
+    ("capture_saved", "Yakalama ayarları kaydedildi."),
+    ("capture_window_hint", "Pencere seç düğmesine bastıktan sonra pencereye tıklayın veya X11 kimliğini girin."),
+    ("capture_window_id", "X11 pencere kimliği"),
     ("card_automation", "Otomasyon"),
     ("card_camera", "Kamera"),
     ("card_controls", "Kontroller"),

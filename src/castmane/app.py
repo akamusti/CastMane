@@ -3266,8 +3266,12 @@ class MainWindow(QMainWindow):
         if not mode:
             return
         self.cfg.capture_mode = mode
+        if mode != "window":
+            self.cfg.window_id = 0
         try:
             self.rec.cfg.capture_mode = mode
+            if mode != "window":
+                self.rec.cfg.window_id = 0
         except AttributeError:
             pass
         self._refresh_mode_hint()

@@ -115,6 +115,13 @@ def normalize_shortcut(value: str, fallback: str) -> str:
     return text
 
 
+def normalize_window_id(value: int) -> int:
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 @dataclass
 class AppConfig:
     output_dir: Path = Path.home() / "Videos" / "CastMane"
@@ -319,6 +326,7 @@ class AppConfig:
             "fps": self.fps,
             "video_bitrate_kbps": self.video_bitrate_kbps,
             "capture_mode": self.capture_mode,
+            "window_id": self.window_id,
             "region_x": self.region_x,
             "region_y": self.region_y,
             "region_w": self.region_w,
@@ -386,6 +394,7 @@ class AppConfig:
                 language=data.get("language", DEFAULT_LANGUAGE),
                 theme=data.get("theme", DEFAULT_THEME),
                 capture_mode=data.get("capture_mode", "fullscreen"),
+                window_id=normalize_window_id(data.get("window_id", 0)),
                 region_x=int(data.get("region_x", 0)),
                 region_y=int(data.get("region_y", 0)),
                 region_w=int(data.get("region_w", 0)),
