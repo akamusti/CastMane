@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit decided (GTK4-rs) + skeleton done, with a **brand-new interface design** (old Qt UI is not the visual template). Current version: 0.9.22.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton done, Output pilot page done, with a **brand-new interface design** (old Qt UI is not the visual template). Custom widgets next. Current version: 0.9.23.
 
 ## Why incremental?
 
@@ -58,7 +58,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 - [ ] Tabs: Studio / Capture / Audio / Region / Output / Settings, plus transport and status bar.
 - [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.
 - [ ] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior.
-- [ ] Strategy: do not translate the whole UI at once. Pilot with a single tab (e.g. Output/Settings), find the gaps, then port the remaining tabs.
+- [x] Strategy: do not translate the whole UI at once. Pilot with a single tab (e.g. Output/Settings), find the gaps, then port the remaining tabs. (Pilot done: Output page in the new design — dark nav rail + content card, real folder/format/prefix controls with defaults, Browse via native FileDialog; not yet persisted/wired. Findings: gtk4-rs 0.10 needs `v4_12` feature for FileDialog/CssProvider string APIs; `select_folder` is the folder API name.)
 
 **Exit criteria:** GTK headless tests; recording/pause/stop/replay, theme, i18n, tray and file picker behavior at parity. The old Python UI is not removed during the pilot phase.
 
