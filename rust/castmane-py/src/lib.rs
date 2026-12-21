@@ -159,6 +159,34 @@ fn i18n_keys(lang: String) -> Vec<String> {
 }
 
 #[pyfunction]
+fn theme_normalize(name: String) -> String {
+    castmane_core::theme::normalize_theme(&name)
+}
+
+#[pyfunction]
+fn theme_table(name: String) -> std::collections::HashMap<String, String> {
+    castmane_core::theme::get_theme(&name)
+}
+
+#[pyfunction]
+fn theme_supported() -> Vec<String> {
+    castmane_core::theme::SUPPORTED_THEMES
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+#[pyfunction]
+fn theme_surface_is_dark(surface_hex: String) -> bool {
+    castmane_core::theme::surface_is_dark(&surface_hex)
+}
+
+#[pyfunction]
+fn theme_luminance(hex_color: String) -> Option<f64> {
+    castmane_core::theme::relative_luminance(&hex_color)
+}
+
+#[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
     Ok(castmane_core::finalize_part(&tmp, &final_path)?)
 }
@@ -312,6 +340,11 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(theme_normalize, m)?)?;
+    m.add_function(wrap_pyfunction!(theme_table, m)?)?;
+    m.add_function(wrap_pyfunction!(theme_supported, m)?)?;
+    m.add_function(wrap_pyfunction!(theme_surface_is_dark, m)?)?;
+    m.add_function(wrap_pyfunction!(theme_luminance, m)?)?;
     m.add_function(wrap_pyfunction!(i18n_get, m)?)?;
     m.add_function(wrap_pyfunction!(i18n_normalize, m)?)?;
     m.add_function(wrap_pyfunction!(i18n_keys, m)?)?;

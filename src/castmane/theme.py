@@ -13,6 +13,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+# Optional Rust core (Phase 2): token tables + luminance decisions
+# delegate to castmane-core::theme when the extension is built
+# (tables generated from THEMES below); absent = Python fallback.
+try:
+    from . import _core as _rust_core
+except ImportError:  # extension not built on this machine
+    _rust_core = None  # type: ignore[assignment]
+
 # --- Surfaces (warm paper) ---
 CANVAS = "#F3F1ED"  # app background, sidebar, footer band
 SURFACE = "#FFFFFF"  # header, settings pane
@@ -384,12 +392,16 @@ THEMES: dict[str, dict[str, str]] = {
 
 def normalize_theme(name: str) -> str:
     """Clamp any input to a supported theme name."""
+    if _rust_core is not None:
+        return _rust_core.theme_normalize(name or "")
     short = (name or "").strip().lower()
     return short if short in THEMES else DEFAULT_THEME
 
 
 def get_theme(name: str) -> dict[str, str]:
     """Return a mutable copy of the named theme's colour table."""
+    if _rust_core is not None:
+        return dict(_rust_core.theme_table(name or ""))
     return dict(THEMES.get(normalize_theme(name), _LIGHT))
 
 
@@ -406,6 +418,8 @@ def _relative_luminance(hex_color: str) -> float:
 
 def surface_is_dark(t: dict[str, str]) -> bool:
     """True when the theme's surface is dark (ink artwork needs a tile)."""
+    if _rust_core is not None and "SURFACE" in t:
+        return _rust_core.theme_surface_is_dark(t["SURFACE"])
     try:
         return _relative_luminance(t["SURFACE"]) < 0.4
     except (KeyError, ValueError):
