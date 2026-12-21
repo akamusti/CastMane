@@ -8,3 +8,6 @@ description = "Crash-safe recording core (pure Rust, no Python dependency)"
 [lib]
 name = "castmane_core"
 path = "src/lib.rs"
+
+[dependencies]
+nix = { version = "0.29", features = ["signal", "process"] }

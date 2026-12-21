@@ -26,7 +26,7 @@ Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation bu
 Scope: `src/castmane/recorder.py` (392), `src/castmane/backends/portal.py` (641), `src/castmane/backends/__init__.py` (23).
 
 - [x] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are. (Implemented in `castmane-core`, exposed via `castmane._core`, and wired into `recorder.py` with a Python fallback when the extension is absent.)
-- [ ] Port `FfmpegX11Recorder` to `std::process::Command` (arguments as a list, no `shell`) and the signal order to `nix`.
+- [x] Port `FfmpegX11Recorder` to `std::process::Command` (arguments as a list, no `shell`) and the signal order to `nix`. (argv assembly + SIGINT→SIGTERM→SIGKILL / SIGSTOP / SIGCONT lifecycle are in Rust via `nix`; process spawn stays `subprocess.Popen` list-form on the Python side so the existing watchdog/thread integration is untouched. Device/source resolution remains Python until Phase 2.)
 - [ ] Port `PortalRecorder` to `zbus` for ScreenCast D-Bus; keep runtime signature discovery (session_handle type, `Start` argument order — no hardcoding); keep `gst-launch` as a subprocess.
 - [ ] Backend selection stays `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE`; no manual override.
 - [ ] If pause is active during stop, resume first so the trailer is written cleanly.

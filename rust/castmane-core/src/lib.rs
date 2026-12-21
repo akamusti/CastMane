@@ -7,6 +7,9 @@
 //! - crash leftovers are never auto-deleted;
 //! - promotion is an atomic rename (`os.replace` / `fs::rename`).
 
+pub mod proc;
+pub mod x11;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

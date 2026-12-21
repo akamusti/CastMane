@@ -113,6 +113,26 @@ def list_recent_recordings(output_dir: Path, limit: int = 10) -> list[Path]:
         return []
 
 
+def _x11_spec(cfg: AppConfig, interactive: bool = False):
+    """Fill the Rust X11 spec from cfg fields shared by every command.
+
+    Device/source resolution stays Python-side (audio/camera helpers are
+    Phase 2); Rust owns the argv assembly from these resolved values.
+    """
+    spec = _rust_core.X11CmdSpec()
+    spec.window_id = cfg.window_id
+    spec.show_cursor = cfg.show_cursor
+    spec.region_x = cfg.region_x
+    spec.region_y = cfg.region_y
+    spec.region_w = cfg.region_w
+    spec.region_h = cfg.region_h
+    spec.capture_mode = cfg.capture_mode
+    spec.display = os.environ.get("DISPLAY", ":0")
+    spec.fps = cfg.fps
+    spec.interactive = interactive
+    return spec
+
+
 def capture_input_args(cfg: AppConfig, interactive: bool = False) -> list[str]:
     """X11 screen-capture input arguments, shared by the main recording and
     the replay-buffer encoder so both grab the exact same source.
@@ -122,6 +142,8 @@ def capture_input_args(cfg: AppConfig, interactive: bool = False) -> list[str]:
     adds `-select_region`; only the main recording asks for it, since a
     second encoder must not pop another crosshair prompt.
     """
+    if _rust_core is not None:
+        return list(_rust_core.build_capture_args(_x11_spec(cfg, interactive)))
     args: list[str] = []
     if cfg.window_id > 0:
         args += ["-window_id", str(cfg.window_id)]
@@ -166,7 +188,58 @@ class FfmpegX11Recorder:
         self._watchdog: threading.Thread | None = None
         self._stop_requested = threading.Event()
 
+    def _build_cmd_rust(self, tmp: Path) -> list[str]:
+        """Rust argv assembly (Phase 1): resolve devices/sources/gains
+        with the existing Python helpers, then let castmane-core build
+        the exact argv list the Python fallback below produces."""
+        from .audio import (
+            effective_gains,
+            normalize_audio_mode,
+            resolve_desktop_source,
+            resolve_mic_source,
+        )
+        from .camera import (
+            clamp_camera_position,
+            clamp_camera_scale,
+            resolve_camera_device,
+        )
+        from .config import normalize_format
+
+        cfg = self.cfg
+        cam_dev = ""
+        if getattr(cfg, "camera_enabled", False) and getattr(
+            cfg, "camera_embed", True
+        ):
+            cam_dev = resolve_camera_device(
+                getattr(cfg, "camera_device", "auto"))
+        spec = _x11_spec(cfg, interactive=True)
+        spec.camera_device = cam_dev
+        spec.camera_scale = clamp_camera_scale(
+            getattr(cfg, "camera_scale", 0.22))
+        spec.camera_pos_x = clamp_camera_position(
+            getattr(cfg, "camera_pos_x", 0.72))
+        spec.camera_pos_y = clamp_camera_position(
+            getattr(cfg, "camera_pos_y", 0.66))
+        spec.audio_enabled = cfg.audio_enabled
+        if cfg.audio_enabled:
+            mode = normalize_audio_mode(cfg.audio_mode)
+            spec.audio_mode = mode
+            if mode in ("mic", "both"):
+                spec.mic_source = resolve_mic_source(cfg.audio_source)
+            if mode in ("desktop", "both"):
+                spec.desktop_source = resolve_desktop_source(
+                    cfg.audio_desktop_source)
+            spec.mic_gain, spec.desk_gain = effective_gains(cfg)
+            spec.audio_bitrate_kbps = cfg.audio_bitrate_kbps
+        spec.video_codec = cfg.video_codec
+        spec.movflags = cfg.movflags
+        spec.output_format = normalize_format(cfg.output_format)
+        spec.tmp_path = str(tmp)
+        return list(_rust_core.build_x11_cmd(spec))
+
     def build_cmd(self, tmp: Path) -> list[str]:
+        if _rust_core is not None:
+            return self._build_cmd_rust(tmp)
         from .audio import (
             effective_gains,
             normalize_audio_mode,
@@ -355,15 +428,24 @@ class FfmpegX11Recorder:
             # A stopped process ignores signals; resume first.
             self.resume()
         # graceful SIGINT first (ffmpeg writes the trailer), then SIGTERM
-        self._proc.send_signal(signal.SIGINT)
-        try:
-            self._proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self._proc.terminate()
+        if _rust_core is not None:
+            # Rust (nix) owns the SIGINT -> SIGTERM -> SIGKILL escalation;
+            # Python still reaps the child it spawned.
+            _rust_core.stop_process(self._proc.pid)
             try:
-                self._proc.wait(timeout=3)
+                self._proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self._proc.kill()
+        else:
+            self._proc.send_signal(signal.SIGINT)
+            try:
+                self._proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self._proc.kill()
         self.state.active = False
         assert self.state.tmp_path and self.state.final_path
         done = finalize_part(self.state.tmp_path, self.state.final_path)
@@ -385,14 +467,20 @@ class FfmpegX11Recorder:
             raise RuntimeError("no active recording to pause")
         if self.state.paused:
             return
-        self._proc.send_signal(signal.SIGSTOP)
+        if _rust_core is not None:
+            _rust_core.pause_process(self._proc.pid)
+        else:
+            self._proc.send_signal(signal.SIGSTOP)
         self.state.paused = True
         self.state.pause_started = time.time()
 
     def resume(self) -> None:
         if not self.state.paused or self._proc is None:
             raise RuntimeError("no paused recording to resume")
-        self._proc.send_signal(signal.SIGCONT)
+        if _rust_core is not None:
+            _rust_core.resume_process(self._proc.pid)
+        else:
+            self._proc.send_signal(signal.SIGCONT)
         self.state.paused_total += time.time() - self.state.pause_started
         self.state.paused = False
         self.state.pause_started = 0.0
