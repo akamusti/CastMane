@@ -1,4 +1,4 @@
-//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 207 keys each).
+//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 208 keys each).
 //! Regenerate by dumping STRINGS through the same table format; do not hand-edit.
 
 pub static EN: &[(&str, &str)] = &[
@@ -166,6 +166,7 @@ pub static EN: &[(&str, &str)] = &[
     ("shortcut_record", "Record"),
     ("shortcut_replay", "Save replay"),
     ("shortcuts_hint", "Window shortcuts. Single keys like R, P, T, F or combos like Ctrl+R."),
+    ("shortcuts_invalid", "Use distinct valid shortcuts, such as R or Ctrl+R."),
     ("source_camera", "Camera"),
     ("source_camera_hint", "Draggable corner overlay in preview and recording."),
     ("source_desktop", "Desktop Audio"),
@@ -376,6 +377,7 @@ pub static TR: &[(&str, &str)] = &[
     ("shortcut_record", "Kayıt"),
     ("shortcut_replay", "Tekrarı kaydet"),
     ("shortcuts_hint", "Pencere kısayolları. R, P, T, F gibi tek tuş ya da Ctrl+R gibi kombinasyon."),
+    ("shortcuts_invalid", "R veya Ctrl+R gibi geçerli ve farklı kısayollar kullanın."),
     ("source_camera", "Kamera"),
     ("source_camera_hint", "Önizlemede ve kayıtta sürüklenebilir köşe görüntüsü."),
     ("source_desktop", "Masaüstü Sesi"),
