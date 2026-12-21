@@ -7,9 +7,111 @@
 //! yet — the Python implementation stays authoritative until the wiring
 //! PR (see `docs/RUST_MIGRATION_ROADMAP.md`).
 
+mod portal_session;
+
 use std::path::PathBuf;
 
 use pyo3::prelude::*;
+
+/// Fully-resolved gst-launch portal pipeline inputs (see
+/// `castmane_core::portal::PortalCmdSpec`). Python resolves devices,
+/// overlay rect and audio gains; Rust owns argv assembly.
+#[pyclass]
+#[derive(Default)]
+struct PortalCmdSpec {
+    #[pyo3(get, set)]
+    node_id: i64,
+    #[pyo3(get, set)]
+    fd: i32,
+    #[pyo3(get, set)]
+    tmp_path: String,
+    #[pyo3(get, set)]
+    replay_dir: String,
+    #[pyo3(get, set)]
+    replay_files: i64,
+    #[pyo3(get, set)]
+    segment_ns: i64,
+    #[pyo3(get, set)]
+    camera_device: String,
+    #[pyo3(get, set)]
+    cam_x: i64,
+    #[pyo3(get, set)]
+    cam_y: i64,
+    #[pyo3(get, set)]
+    cam_w: i64,
+    #[pyo3(get, set)]
+    cam_h: i64,
+    #[pyo3(get, set)]
+    audio_enabled: bool,
+    #[pyo3(get, set)]
+    audio_mode: String,
+    #[pyo3(get, set)]
+    mic_source: String,
+    #[pyo3(get, set)]
+    desktop_source: String,
+    #[pyo3(get, set)]
+    mic_gain: f64,
+    #[pyo3(get, set)]
+    desk_gain: f64,
+    #[pyo3(get, set)]
+    audio_bitrate_bps: i64,
+    #[pyo3(get, set)]
+    video_bitrate_bps: i64,
+}
+
+#[pymethods]
+impl PortalCmdSpec {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl From<&PortalCmdSpec> for castmane_core::portal::PortalCmdSpec {
+    fn from(s: &PortalCmdSpec) -> Self {
+        castmane_core::portal::PortalCmdSpec {
+            node_id: s.node_id,
+            fd: s.fd,
+            tmp_path: s.tmp_path.clone(),
+            replay_dir: s.replay_dir.clone(),
+            replay_files: s.replay_files,
+            segment_ns: s.segment_ns,
+            camera_device: s.camera_device.clone(),
+            cam_x: s.cam_x,
+            cam_y: s.cam_y,
+            cam_w: s.cam_w,
+            cam_h: s.cam_h,
+            audio_enabled: s.audio_enabled,
+            audio_mode: s.audio_mode.clone(),
+            mic_source: s.mic_source.clone(),
+            desktop_source: s.desktop_source.clone(),
+            mic_gain: s.mic_gain,
+            desk_gain: s.desk_gain,
+            audio_bitrate_bps: s.audio_bitrate_bps,
+            video_bitrate_bps: s.video_bitrate_bps,
+        }
+    }
+}
+
+#[pyfunction]
+fn build_portal_cmd(spec: &PortalCmdSpec) -> Vec<String> {
+    castmane_core::portal::build_cmd(&castmane_core::portal::PortalCmdSpec::from(spec))
+}
+
+#[pyfunction]
+fn build_portal_replay_cmd(
+    fd: i32,
+    node_id: i64,
+    video_bitrate_bps: i64,
+    segment: String,
+) -> Vec<String> {
+    castmane_core::portal::build_replay_cmd(fd, node_id, video_bitrate_bps, &segment)
+}
+
+#[pyfunction]
+fn portal_new_token(prefix: String) -> String {
+    castmane_core::portal::new_token(&prefix)
+}
 
 #[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
@@ -175,6 +277,11 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resume_process, m)?)?;
     m.add_function(wrap_pyfunction!(stop_process, m)?)?;
     m.add_class::<X11CmdSpec>()?;
+    m.add_class::<PortalCmdSpec>()?;
+    m.add_class::<portal_session::PortalSession>()?;
+    m.add_function(wrap_pyfunction!(build_portal_cmd, m)?)?;
+    m.add_function(wrap_pyfunction!(build_portal_replay_cmd, m)?)?;
+    m.add_function(wrap_pyfunction!(portal_new_token, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     Ok(())
 }
