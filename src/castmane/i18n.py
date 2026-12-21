@@ -1,6 +1,14 @@
 """UI translations. English is the default; Turkish is opt-in at runtime."""
 from __future__ import annotations
 
+# Optional Rust core (Phase 2): lookups/normalisation delegate to
+# castmane-core::i18n when the extension is built (tables generated
+# from STRINGS below); absent extension = the Python code here.
+try:
+    from . import _core as _rust_core
+except ImportError:  # extension not built on this machine
+    _rust_core = None  # type: ignore[assignment]
+
 SUPPORTED_LANGUAGES = ("en", "tr")
 DEFAULT_LANGUAGE = "en"
 
@@ -389,12 +397,16 @@ STRINGS: dict[str, dict[str, str]] = {
 
 def get(key: str, lang: str = DEFAULT_LANGUAGE) -> str:
     """Return the translated string, falling back to English."""
+    if _rust_core is not None:
+        return _rust_core.i18n_get(key, lang)
     table = STRINGS.get(lang, STRINGS[DEFAULT_LANGUAGE])
     return table.get(key, STRINGS[DEFAULT_LANGUAGE].get(key, key))
 
 
 def normalize(lang: str) -> str:
     """Clamp any input to a supported language code."""
+    if _rust_core is not None:
+        return _rust_core.i18n_normalize(lang or "")
     lang = (lang or "").strip().lower()
     if lang in STRINGS:
         return lang
