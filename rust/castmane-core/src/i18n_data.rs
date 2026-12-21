@@ -1,4 +1,4 @@
-//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 193 keys each).
+//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 200 keys each).
 //! Regenerate by dumping STRINGS through the same table format; do not hand-edit.
 
 pub static EN: &[(&str, &str)] = &[
@@ -138,10 +138,17 @@ pub static EN: &[(&str, &str)] = &[
     ("recovery_restored", "Recovered: {names}"),
     ("recovery_text", "{n} unfinished file(s) from an interrupted recording. Restore them next to your finished videos?"),
     ("recovery_title", "Interrupted recording found"),
+    ("region_enable", "Use custom region"),
     ("region_hint", "Used on X11 only. Leave every field at 0 for fullscreen capture."),
+    ("region_invalid", "Enter a positive width and height within the allowed range."),
+    ("region_mode_hint", "Select Fullscreen in Capture to use a fixed X11 region."),
     ("region_preset_1080", "1080p (1920×1080)"),
     ("region_preset_720", "720p (1280×720)"),
     ("region_preset_full", "Full screen"),
+    ("region_save", "Save region settings"),
+    ("region_save_failed", "Could not save region settings."),
+    ("region_saved", "Region settings saved."),
+    ("region_wayland_hint", "Fixed regions are available on X11. On Wayland, choose a source in the system sharing dialog."),
     ("replay_empty", "Replay buffer is empty — nothing to save yet."),
     ("replay_failed", "Replay buffer could not start: {err}"),
     ("replay_hint", "Keep the last N seconds on disk. Save copies them losslessly."),
@@ -334,10 +341,17 @@ pub static TR: &[(&str, &str)] = &[
     ("recovery_restored", "Kurtarıldı: {names}"),
     ("recovery_text", "Yarım kalmış kayıttan {n} bitmemiş dosya var. Bitmiş videoların yanına kurtarılsın mı?"),
     ("recovery_title", "Yarım kalmış kayıt bulundu"),
+    ("region_enable", "Özel bölge kullan"),
     ("region_hint", "Yalnızca X11'de kullanılır. Tam ekran için tüm alanları 0 bırak."),
+    ("region_invalid", "İzin verilen aralıkta pozitif genişlik ve yükseklik girin."),
+    ("region_mode_hint", "Sabit X11 bölgesi için Kayıt sekmesinde Tam ekranı seçin."),
     ("region_preset_1080", "1080p (1920×1080)"),
     ("region_preset_720", "720p (1280×720)"),
     ("region_preset_full", "Tam ekran"),
+    ("region_save", "Bölge ayarlarını kaydet"),
+    ("region_save_failed", "Bölge ayarları kaydedilemedi."),
+    ("region_saved", "Bölge ayarları kaydedildi."),
+    ("region_wayland_hint", "Sabit bölgeler X11'de kullanılabilir. Wayland'da sistemin paylaşım penceresinden kaynak seçin."),
     ("replay_empty", "Tekrar tamponu boş — henüz kaydedilecek bir şey yok."),
     ("replay_failed", "Tekrar tamponu başlatılamadı: {err}"),
     ("replay_hint", "Son N saniyeyi diskte tut. Kaydet kayıpsız kopyalar."),
