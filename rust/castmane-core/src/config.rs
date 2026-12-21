@@ -260,6 +260,56 @@ impl CaptureSettings {
     }
 }
 
+/// Fixed X11 capture rectangle. Zero dimensions mean full screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RegionSettings {
+    pub x: i64,
+    pub y: i64,
+    pub width: i64,
+    pub height: i64,
+}
+
+impl RegionSettings {
+    pub fn load(path: &Path) -> Self {
+        let settings = AppConfig::load(path).settings();
+        let value = |key: &str| settings[key].as_i64().unwrap_or(0);
+        Self {
+            x: value("region_x"),
+            y: value("region_y"),
+            width: value("region_w"),
+            height: value("region_h"),
+        }
+    }
+
+    pub fn enabled(self) -> bool {
+        self.width != 0 || self.height != 0
+    }
+
+    pub fn valid(self) -> bool {
+        (0..=10000).contains(&self.x)
+            && (0..=10000).contains(&self.y)
+            && (1..=10000).contains(&self.width)
+            && (1..=10000).contains(&self.height)
+    }
+
+    /// An all-zero rectangle restores full-screen capture.
+    pub fn save(self, path: &Path) -> bool {
+        if self != Self::default() && !self.valid() {
+            return false;
+        }
+        let mut document = AppConfig::load(path).document;
+        for (key, value) in [
+            ("region_x", self.x),
+            ("region_y", self.y),
+            ("region_w", self.width),
+            ("region_h", self.height),
+        ] {
+            document.insert(key.into(), Value::from(value));
+        }
+        write_document(path, &document)
+    }
+}
+
 use crate::audio;
 use crate::i18n;
 use crate::theme;
@@ -699,6 +749,31 @@ mod tests {
         assert_eq!((capture.fps, capture.bitrate_kbps), (60, 16000));
         assert_eq!(AppConfig::load(&path).filename_prefix, "kept");
         assert_eq!(AudioSettings::load(&path).mode, "both");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn region_saves_valid_rectangles_and_preserves_other_settings() {
+        let dir = test_dir();
+        let path = dir.join("settings.json");
+        let mut capture = CaptureSettings::load(&path);
+        capture.quality = "high".into();
+        assert!(capture.save(&path));
+        let region = RegionSettings {
+            x: 10,
+            y: 20,
+            width: 1280,
+            height: 720,
+        };
+        assert!(region.valid());
+        assert!(region.save(&path));
+        assert_eq!(RegionSettings::load(&path), region);
+        assert_eq!(CaptureSettings::load(&path).quality, "high");
+        assert!(!RegionSettings { width: 0, ..region }.save(&path));
+        assert!(!RegionSettings { x: -1, ..region }.save(&path));
+        assert_eq!(RegionSettings::load(&path), region);
+        assert!(RegionSettings::default().save(&path));
+        assert!(!RegionSettings::load(&path).enabled());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

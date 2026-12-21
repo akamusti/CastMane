@@ -26,6 +26,7 @@ use widgets::{RecordButton, RecordButtonState, SegmentedControl, StatusDot, Stat
 mod audio_page;
 mod capture_page;
 mod recording;
+mod region_page;
 pub mod widgets;
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
@@ -148,7 +149,7 @@ fn build_sidebar(language: &str) -> (GtkBox, Vec<(&'static str, Button)>) {
         ("studio", "tab_studio", true),
         ("capture", "tab_capture", true),
         ("audio", "tab_audio", true),
-        ("region", "tab_region", false),
+        ("region", "tab_region", true),
         ("output", "tab_output", true),
         ("settings", "tab_settings", false),
     ] {
@@ -583,6 +584,7 @@ fn build_ui(app: &Application) {
     stack.add_named(&build_studio(&window), Some("studio"));
     stack.add_named(&capture_page::build(&language), Some("capture"));
     stack.add_named(&audio_page::build(&language), Some("audio"));
+    stack.add_named(&region_page::build(&language), Some("region"));
     stack.add_named(&build_output_page(&window, config), Some("output"));
     stack.set_visible_child_name("studio");
     scrolled.set_child(Some(&stack));
