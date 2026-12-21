@@ -48,6 +48,24 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Normalised settings for recording backends, including preserved fields.
+    pub fn settings(&self) -> Value {
+        let mut document = self.document.clone();
+        document.insert(
+            "output_dir".into(),
+            Value::from(self.output_dir.to_string_lossy().as_ref()),
+        );
+        document.insert(
+            "output_format".into(),
+            Value::from(self.output_format.as_str()),
+        );
+        document.insert(
+            "filename_prefix".into(),
+            Value::from(self.filename_prefix.as_str()),
+        );
+        parse_settings(&Value::Object(document).to_string())
+    }
+
     /// Match Python's ~/.config/castmane/settings.json location.
     pub fn settings_path() -> Option<PathBuf> {
         std::env::var_os("HOME")
