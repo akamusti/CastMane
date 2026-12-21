@@ -3,7 +3,7 @@ name = "castmane-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "CastMane GTK4 UI (Phase 3 pilot skeleton)"
+description = "CastMane GTK4 UI pilot and reusable controls"
 
 [[bin]]
 name = "castmane-ui"

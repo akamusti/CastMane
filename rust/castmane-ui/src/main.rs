@@ -1,7 +1,8 @@
 //! CastMane GTK4 UI — Phase 3.
 //!
 //! Item 1 (toolkit skeleton) landed the binary; this revision adds
-//! item 2: the pilot page. Design direction (user decision recorded
+//! item 2: the pilot page, plus item 3's reusable controls. Design
+//! direction (user decision recorded
 //! in `docs/RUST_MIGRATION_ROADMAP.md`): a brand-new interface, not a
 //! replica of the old Qt UI — behaviour parity matters, the old look
 //! does not. The layout here is a dark navigation rail plus a light
@@ -16,8 +17,11 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation,
-    ScrolledWindow, ToggleButton,
+    ScrolledWindow,
 };
+use widgets::SegmentedControl;
+
+pub mod widgets;
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
 
@@ -41,8 +45,50 @@ const CSS: &str = r"
 }
 .row-label { font-size: 12.5px; font-weight: 600; color: #2b2723; }
 .row-hint { font-size: 11px; color: #8d867c; }
-.seg button { padding: 5px 16px; font-size: 12px; }
-.seg button:checked { background: #211d19; color: #ffffff; }
+.cm-segmented {
+  background: #ebe7e0; border-radius: 8px; padding: 3px;
+}
+.cm-segmented button {
+  background: transparent; border: none; box-shadow: none;
+  color: #5f574d; font-size: 12px; padding: 6px 16px; border-radius: 6px;
+}
+.cm-segmented button:hover { background: #ded9d1; }
+.cm-segmented button:checked { background: #211d19; color: #ffffff; }
+.cm-segmented button:focus { outline: 2px solid #875a42; outline-offset: 2px; }
+.cm-segmented button:disabled { color: #8d867c; }
+.cm-switch slider {
+  background: #d4cec5; border-radius: 999px; min-width: 36px; min-height: 20px;
+}
+.cm-switch:checked slider { background: #806048; }
+.cm-switch:disabled { opacity: 0.55; }
+.cm-record-button {
+  background: #a53f2b; color: #ffffff; border: none; border-radius: 999px;
+  padding: 9px 16px; font-weight: 600;
+}
+.cm-record-button:hover { background: #8f3425; }
+.cm-record-button:focus { outline: 2px solid #875a42; outline-offset: 2px; }
+.cm-record-button:disabled { opacity: 0.55; }
+.cm-record-button-recording { background: #302b26; color: #ffffff; }
+.cm-record-button-recording:hover { background: #211d19; }
+.cm-record-button-paused { background: #9a672b; color: #ffffff; }
+.cm-record-button-paused:hover { background: #805321; }
+label.cm-status-dot {
+  min-width: 8px; min-height: 8px; border-radius: 999px;
+  background: #89837b;
+}
+label.cm-status-recording { background: #b4402d; }
+label.cm-status-paused { background: #9a672b; }
+label.cm-status-error { background: #b42318; }
+.cm-status-label { color: #514a42; font-size: 11px; }
+.cm-mark-tile {
+  background: #ffffff; border: 1px solid #e3ded5; border-radius: 10px;
+  padding: 8px 12px;
+}
+.cm-mark-tile:hover { background: #f6f4f0; }
+.cm-mark-tile:focus { outline: 2px solid #875a42; outline-offset: 2px; }
+.cm-mark-tile.selected { background: #eee8df; border-color: #b5a28e; }
+.cm-mark-index { color: #716a60; font-size: 10px; font-weight: 600; }
+.cm-mark-time { color: #211d19; font-variant-numeric: tabular-nums; }
 ";
 
 fn load_css() {
@@ -174,24 +220,16 @@ fn build_output_page(window: &ApplicationWindow) -> GtkBox {
     folder_hint.set_halign(gtk4::Align::Start);
     card.append(&folder_hint);
 
-    // Format row: MP4 | MKV segmented toggle.
+    // Format row: MP4 | MKV segmented control.
     let format_label = Label::new(Some("Format"));
     format_label.add_css_class("row-label");
     format_label.set_halign(gtk4::Align::Start);
     format_label.set_margin_top(6);
     card.append(&format_label);
 
-    let seg = GtkBox::new(Orientation::Horizontal, 0);
-    seg.add_css_class("linked");
-    seg.add_css_class("seg");
-    let mp4 = ToggleButton::with_label("MP4");
-    mp4.set_active(true);
-    let mkv = ToggleButton::with_label("MKV");
-    mkv.set_group(Some(&mp4));
-    seg.append(&mp4);
-    seg.append(&mkv);
-    seg.set_halign(gtk4::Align::Start);
-    card.append(&seg);
+    let format = SegmentedControl::new(&["MP4", "MKV"], 0);
+    format.widget().set_halign(gtk4::Align::Start);
+    card.append(format.widget());
 
     let format_hint = Label::new(Some("MP4 plays everywhere. MKV skips the remux on stop."));
     format_hint.add_css_class("row-hint");
