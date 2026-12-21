@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Current version: 0.9.16.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 in progress, item by item: audio done; i18n, config, theme, icons remaining. Current version: 0.9.17.
 
 ## Why incremental?
 
@@ -42,7 +42,7 @@ Scope: `config.py` (414), `i18n.py` (403), `audio.py` (94), `theme.py` (412), `i
 
 - [ ] Port `AppConfig` to `serde`; keep the guarantee that `save()/load()/from_dict()` **never raise** (broken/old file = defaults).
 - [ ] Port `i18n` with tests for exact `en`/`tr` key parity and the English fallback.
-- [ ] Keep audio rules: `avenc_aac` on Wayland, `aac` on X11, `audio_gain ≤ 5.0`.
+- [x] Keep audio rules: `avenc_aac` on Wayland, `aac` on X11, `audio_gain ≤ 5.0`. (Resolution decisions ported to `castmane-core::audio` — mode/alias/monitor-pick/gain-clamp incl. legacy fallback — wired with Python fallback; `pactl` listing stays Python-side. Encoder choice per backend unchanged.)
 - [ ] Move theme and icon data into Rust data modules.
 
 **Exit criteria:** broken/old settings file test and i18n key parity test pass.
