@@ -114,6 +114,36 @@ fn portal_new_token(prefix: String) -> String {
 }
 
 #[pyfunction]
+fn audio_normalize_mode(mode: String) -> String {
+    castmane_core::audio::normalize_audio_mode(&mode)
+}
+
+#[pyfunction]
+fn audio_detect_monitor(sources: Vec<String>) -> String {
+    castmane_core::audio::detect_monitor_source(&sources)
+}
+
+#[pyfunction]
+fn audio_resolve_mic(value: String) -> String {
+    castmane_core::audio::resolve_mic_source(&value)
+}
+
+#[pyfunction]
+fn audio_resolve_desktop(value: String, detected_monitor: String) -> String {
+    castmane_core::audio::resolve_desktop_source(&value, &detected_monitor)
+}
+
+#[pyfunction]
+fn audio_clamp_gain(value: f64) -> f64 {
+    castmane_core::audio::clamp_gain(value)
+}
+
+#[pyfunction]
+fn audio_effective_gains(legacy: f64, mic: f64, desk: f64) -> (f64, f64) {
+    castmane_core::audio::effective_gains(legacy, mic, desk)
+}
+
+#[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
     Ok(castmane_core::finalize_part(&tmp, &final_path)?)
 }
@@ -267,6 +297,12 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(audio_normalize_mode, m)?)?;
+    m.add_function(wrap_pyfunction!(audio_detect_monitor, m)?)?;
+    m.add_function(wrap_pyfunction!(audio_resolve_mic, m)?)?;
+    m.add_function(wrap_pyfunction!(audio_resolve_desktop, m)?)?;
+    m.add_function(wrap_pyfunction!(audio_clamp_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(audio_effective_gains, m)?)?;
     m.add_function(wrap_pyfunction!(finalize_part, m)?)?;
     m.add_function(wrap_pyfunction!(final_name_for_part, m)?)?;
     m.add_function(wrap_pyfunction!(find_stale_parts, m)?)?;

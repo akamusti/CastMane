@@ -7,6 +7,7 @@
 //! - crash leftovers are never auto-deleted;
 //! - promotion is an atomic rename (`os.replace` / `fs::rename`).
 
+pub mod audio;
 pub mod portal;
 pub mod proc;
 pub mod x11;
