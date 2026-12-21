@@ -59,6 +59,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 - [x] Studio transport: Record/Stop, Pause/Resume, elapsed time excluding pauses, and status indicators. The GTK worker uses the X11 FFmpeg or Wayland portal/GStreamer backend according to the session. Real-device recording remains part of the final parity gate.
 - [x] Capture and Audio pages: persist source, quality, cursor, audio channels and gains through the shared settings file. X11 supports window IDs and interactive region selection; Wayland uses portal source types. Audio uses the existing AAC encoders and per-source gain limits. Region controls are described below.
 - [x] Region page: configure and reset fixed X11 rectangles with 1080p/720p presets. Wayland keeps source selection in the system sharing dialog.
+- [x] Settings page: shared language and theme choices, Rust translation and theme tables, live theme application and language refresh after active recordings finish.
 - [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.
 - [ ] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior.
 - [x] Strategy: do not translate the whole UI at once. Pilot with Output, then port the remaining tabs. The GTK Output page loads and saves folder, format and filename prefix through the shared AppConfig settings file. Other settings are preserved. The recorder and remaining tabs are still pending.

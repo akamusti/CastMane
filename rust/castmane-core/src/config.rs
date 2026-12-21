@@ -48,6 +48,22 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Merge a page's preferences into the latest settings document.
+    pub fn update(path: &Path, fields: Map<String, Value>) -> bool {
+        let mut document = Self::load(path).document;
+        document.extend(fields);
+        write_document(path, &document)
+    }
+
+    /// The GTK pilot uses light until the user has chosen a theme.
+    pub fn ui_theme(&self) -> String {
+        self.document
+            .get("theme")
+            .and_then(Value::as_str)
+            .map(crate::theme::normalize_theme)
+            .unwrap_or_else(|| "light".into())
+    }
+
     /// Normalised settings for recording backends, including preserved fields.
     pub fn settings(&self) -> Value {
         let mut document = self.document.clone();

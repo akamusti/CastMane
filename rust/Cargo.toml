@@ -5,7 +5,7 @@ members = ["castmane-core", "castmane-py", "castmane-ui", "castmane-portal"]
 [workspace.package]
 edition = "2021"
 license = "GPL-3.0-or-later"
-version = "0.9.28"
+version = "0.9.29"
 
 [profile.release]
 lto = true

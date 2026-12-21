@@ -64,7 +64,7 @@ mod tests {
         let en: Vec<&str> = EN.iter().map(|(k, _)| *k).collect();
         let tr: Vec<&str> = TR.iter().map(|(k, _)| *k).collect();
         assert_eq!(en, tr);
-        assert_eq!(en.len(), 200);
+        assert_eq!(en.len(), 207);
     }
 
     #[test]
