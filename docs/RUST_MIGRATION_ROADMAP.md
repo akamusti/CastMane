@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 in progress, item by item: audio, i18n, theme and icons done; config remaining. Current version: 0.9.20.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Next: Phase 3 UI (toolkit decision pending). Current version: 0.9.21.
 
 ## Why incremental?
 
@@ -40,12 +40,12 @@ Scope: `src/castmane/recorder.py`, `src/castmane/backends/portal.py`, `src/castm
 
 Scope: `config.py` (414), `i18n.py` (403), `audio.py` (94), `theme.py` (412), `icons.py` (251).
 
-- [ ] Port `AppConfig` to `serde`; keep the guarantee that `save()/load()/from_dict()` **never raise** (broken/old file = defaults).
+- [x] Port `AppConfig` to `serde`; keep the guarantee that `save()/load()/from_dict()` **never raise** (broken/old file = defaults). (`castmane-core::config` parses settings JSON with serde_json, replicating Python semantics exactly — legacy gain inheritance, preset override rules, poison-field whole-file defaults, Python `bool()`/`int()` quirks; `from_dict` delegates when the extension is present, `save()` never-raises path unchanged. The dataclass itself stays Python until the Phase 3 UI port.)
 - [x] Port `i18n` with tests for exact `en`/`tr` key parity and the English fallback. (Tables generated from `STRINGS` into `castmane-core::i18n`; `get`/`normalize` delegate with Python fallback; parity test covers every string in both languages.)
 - [x] Keep audio rules: `avenc_aac` on Wayland, `aac` on X11, `audio_gain ≤ 5.0`. (Resolution decisions ported to `castmane-core::audio` — mode/alias/monitor-pick/gain-clamp incl. legacy fallback — wired with Python fallback; `pactl` listing stays Python-side. Encoder choice per backend unchanged.)
 - [x] Move theme and icon data into Rust data modules. (Theme: token tables generated into `castmane-core::theme_data`, normalize/get/luminance in Rust with Python fallback. Icons: geometry command tables + kind classification in `castmane-core::icons`, replayed onto QPainterPath in Python with the identical Qt calls; hand-written branches kept as fallback.)
 
-**Exit criteria:** broken/old settings file test and i18n key parity test pass.
+**Exit criteria:** broken/old settings file test and i18n key parity test pass. (Met.)
 
 ## Phase 3 — UI (largest piece of work)
 
