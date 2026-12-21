@@ -144,6 +144,21 @@ fn audio_effective_gains(legacy: f64, mic: f64, desk: f64) -> (f64, f64) {
 }
 
 #[pyfunction]
+fn i18n_get(key: String, lang: String) -> String {
+    castmane_core::i18n::get(&key, &lang)
+}
+
+#[pyfunction]
+fn i18n_normalize(lang: String) -> String {
+    castmane_core::i18n::normalize(&lang)
+}
+
+#[pyfunction]
+fn i18n_keys(lang: String) -> Vec<String> {
+    castmane_core::i18n::keys(&lang)
+}
+
+#[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
     Ok(castmane_core::finalize_part(&tmp, &final_path)?)
 }
@@ -297,6 +312,9 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(i18n_get, m)?)?;
+    m.add_function(wrap_pyfunction!(i18n_normalize, m)?)?;
+    m.add_function(wrap_pyfunction!(i18n_keys, m)?)?;
     m.add_function(wrap_pyfunction!(audio_normalize_mode, m)?)?;
     m.add_function(wrap_pyfunction!(audio_detect_monitor, m)?)?;
     m.add_function(wrap_pyfunction!(audio_resolve_mic, m)?)?;
