@@ -1,16 +1,253 @@
-//! CastMane GTK4 UI — Phase 3, item 1: toolkit skeleton only.
+//! CastMane GTK4 UI — Phase 3.
 //!
-//! GTK4-rs was chosen for the UI port (see
-//! `docs/RUST_MIGRATION_ROADMAP.md`): native Wayland support and a
-//! natural fit alongside the existing GStreamer/FFmpeg subprocesses.
-//! This binary proves the toolkit builds and opens a window; tabs and
-//! widgets arrive per the roadmap's itemised Phase 3 plan (pilot tab
-//! first, Python UI untouched until parity).
+//! Item 1 (toolkit skeleton) landed the binary; this revision adds
+//! item 2: the pilot page. Design direction (user decision recorded
+//! in `docs/RUST_MIGRATION_ROADMAP.md`): a brand-new interface, not a
+//! replica of the old Qt UI — behaviour parity matters, the old look
+//! does not. The layout here is a dark navigation rail plus a light
+//! content card: fresh ground, deliberately unlike the old window.
+//!
+//! Pilot scope: the Output settings page exists and its controls are
+//! real GTK widgets with sensible defaults, but nothing is persisted
+//! or wired to the recorder yet. The remaining nav entries are
+//! placeholders for their own items.
 
+use gtk4::gio;
 use gtk4::prelude::*;
-use gtk4::{Application, ApplicationWindow, Label};
+use gtk4::{
+    Application, ApplicationWindow, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation,
+    ScrolledWindow, ToggleButton,
+};
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
+
+const CSS: &str = r"
+.sidebar { background: #1c1a17; color: #e8e2d9; }
+.sidebar .brand { font-size: 15px; font-weight: 700; color: #f5f1ea; }
+.sidebar .tag { font-size: 10px; color: #8f887d; }
+.nav-item {
+  background: transparent; border: none; box-shadow: none;
+  color: #b7b0a4; font-size: 12.5px; padding: 7px 10px; border-radius: 7px;
+}
+.nav-item:hover { background: #2a2723; color: #e8e2d9; }
+.nav-item.active { background: #33302b; color: #ffffff; font-weight: 600; }
+.nav-item:disabled { color: #6d675e; }
+.content { background: #f6f4f0; }
+.page-title { font-size: 21px; font-weight: 700; color: #211d19; }
+.page-sub { font-size: 12px; color: #7a746a; }
+.card {
+  background: #ffffff; border: 1px solid #e3ded5; border-radius: 12px;
+  padding: 18px 20px;
+}
+.row-label { font-size: 12.5px; font-weight: 600; color: #2b2723; }
+.row-hint { font-size: 11px; color: #8d867c; }
+.seg button { padding: 5px 16px; font-size: 12px; }
+.seg button:checked { background: #211d19; color: #ffffff; }
+";
+
+fn load_css() {
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(CSS);
+    if let Some(display) = gtk4::gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
+}
+
+fn nav_item(label: &str, active: bool, enabled: bool) -> Button {
+    let b = Button::with_label(label);
+    b.add_css_class("nav-item");
+    b.set_halign(gtk4::Align::Start);
+    if active {
+        b.add_css_class("active");
+    }
+    b.set_sensitive(enabled);
+    b
+}
+
+fn build_sidebar() -> GtkBox {
+    let sidebar = GtkBox::new(Orientation::Vertical, 2);
+    sidebar.add_css_class("sidebar");
+    sidebar.set_width_request(168);
+    sidebar.set_margin_top(16);
+    sidebar.set_margin_bottom(16);
+    sidebar.set_margin_start(10);
+    sidebar.set_margin_end(10);
+    sidebar.set_spacing(2);
+
+    let brand = Label::new(Some("CastMane"));
+    brand.add_css_class("brand");
+    brand.set_halign(gtk4::Align::Start);
+    brand.set_margin_start(10);
+    brand.set_margin_bottom(2);
+    sidebar.append(&brand);
+
+    let tag = Label::new(Some("screen recorder"));
+    tag.add_css_class("tag");
+    tag.set_halign(gtk4::Align::Start);
+    tag.set_margin_start(10);
+    tag.set_margin_bottom(14);
+    sidebar.append(&tag);
+
+    for (label, active, enabled) in [
+        ("Studio", false, false),
+        ("Capture", false, false),
+        ("Audio", false, false),
+        ("Region", false, false),
+        ("Output", true, true),
+        ("Settings", false, false),
+    ] {
+        sidebar.append(&nav_item(label, active, enabled));
+    }
+    sidebar
+}
+
+fn default_output_dir() -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() => format!("{home}/Videos/CastMane"),
+        _ => "Videos/CastMane".to_string(),
+    }
+}
+
+fn build_output_page(window: &ApplicationWindow) -> GtkBox {
+    let page = GtkBox::new(Orientation::Vertical, 14);
+    page.set_margin_top(22);
+    page.set_margin_bottom(22);
+    page.set_margin_start(26);
+    page.set_margin_end(26);
+    page.set_valign(gtk4::Align::Start);
+
+    let title = Label::new(Some("Output"));
+    title.add_css_class("page-title");
+    title.set_halign(gtk4::Align::Start);
+    page.append(&title);
+
+    let sub = Label::new(Some(
+        "Where finished recordings land, and how they are named.",
+    ));
+    sub.add_css_class("page-sub");
+    sub.set_halign(gtk4::Align::Start);
+    page.append(&sub);
+
+    let card = GtkBox::new(Orientation::Vertical, 12);
+    card.add_css_class("card");
+
+    // Output folder row: entry + browse button.
+    let folder_label = Label::new(Some("Output folder"));
+    folder_label.add_css_class("row-label");
+    folder_label.set_halign(gtk4::Align::Start);
+    card.append(&folder_label);
+
+    let folder_row = GtkBox::new(Orientation::Horizontal, 8);
+    let folder_entry = Entry::new();
+    folder_entry.set_text(&default_output_dir());
+    folder_entry.set_hexpand(true);
+    folder_row.append(&folder_entry);
+
+    let browse = Button::with_label("Browse…");
+    let entry_for_dialog = folder_entry.clone();
+    let window_for_dialog = window.clone();
+    browse.connect_clicked(move |_| {
+        let dialog = FileDialog::new();
+        dialog.set_title("Choose output folder");
+        let entry = entry_for_dialog.clone();
+        dialog.select_folder(
+            Some(&window_for_dialog),
+            Option::<&gio::Cancellable>::None,
+            move |result| {
+                if let Ok(file) = result {
+                    if let Some(path) = file.path() {
+                        entry.set_text(&path.display().to_string());
+                    }
+                }
+            },
+        );
+    });
+    folder_row.append(&browse);
+    card.append(&folder_row);
+
+    let folder_hint = Label::new(Some("Finished files land here. Needs ~100 MB free."));
+    folder_hint.add_css_class("row-hint");
+    folder_hint.set_halign(gtk4::Align::Start);
+    card.append(&folder_hint);
+
+    // Format row: MP4 | MKV segmented toggle.
+    let format_label = Label::new(Some("Format"));
+    format_label.add_css_class("row-label");
+    format_label.set_halign(gtk4::Align::Start);
+    format_label.set_margin_top(6);
+    card.append(&format_label);
+
+    let seg = GtkBox::new(Orientation::Horizontal, 0);
+    seg.add_css_class("linked");
+    seg.add_css_class("seg");
+    let mp4 = ToggleButton::with_label("MP4");
+    mp4.set_active(true);
+    let mkv = ToggleButton::with_label("MKV");
+    mkv.set_group(Some(&mp4));
+    seg.append(&mp4);
+    seg.append(&mkv);
+    seg.set_halign(gtk4::Align::Start);
+    card.append(&seg);
+
+    let format_hint = Label::new(Some("MP4 plays everywhere. MKV skips the remux on stop."));
+    format_hint.add_css_class("row-hint");
+    format_hint.set_halign(gtk4::Align::Start);
+    card.append(&format_hint);
+
+    // Filename prefix row.
+    let prefix_label = Label::new(Some("Filename prefix"));
+    prefix_label.add_css_class("row-label");
+    prefix_label.set_halign(gtk4::Align::Start);
+    prefix_label.set_margin_top(6);
+    card.append(&prefix_label);
+
+    let prefix_entry = Entry::new();
+    prefix_entry.set_text("castmane");
+    prefix_entry.set_hexpand(true);
+    card.append(&prefix_entry);
+
+    let prefix_hint = Label::new(Some(
+        "Letters, digits, - and _ only. A timestamp is appended automatically.",
+    ));
+    prefix_hint.add_css_class("row-hint");
+    prefix_hint.set_halign(gtk4::Align::Start);
+    card.append(&prefix_hint);
+
+    page.append(&card);
+
+    let foot = Label::new(Some("Pilot page — settings are not saved yet."));
+    foot.add_css_class("page-sub");
+    foot.set_halign(gtk4::Align::Start);
+    page.append(&foot);
+
+    page
+}
+
+fn build_ui(app: &Application) {
+    load_css();
+    let window = ApplicationWindow::builder()
+        .application(app)
+        .title("CastMane")
+        .default_width(820)
+        .default_height(540)
+        .build();
+
+    let root = GtkBox::new(Orientation::Horizontal, 0);
+    root.add_css_class("content");
+    root.append(&build_sidebar());
+
+    let scrolled = ScrolledWindow::new();
+    scrolled.set_hexpand(true);
+    scrolled.set_child(Some(&build_output_page(&window)));
+    root.append(&scrolled);
+
+    window.set_child(Some(&root));
+    window.present();
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -19,23 +256,11 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("CastMane UI (Phase 3 pilot skeleton)\n\nUsage: castmane-ui [--version]\n");
+        println!("CastMane UI (Phase 3 pilot)\n\nUsage: castmane-ui [--version]\n");
         return;
     }
 
     let app = Application::new(Some(APP_ID), Default::default());
-    app.connect_activate(|app| {
-        let window = ApplicationWindow::builder()
-            .application(app)
-            .title("CastMane")
-            .default_width(720)
-            .default_height(480)
-            .build();
-        let label = Label::new(Some(
-            "CastMane — Rust UI pilot yakında burada.\n(Phase 3, madde 1: toolkit iskeleti)",
-        ));
-        window.set_child(Some(&label));
-        window.present();
-    });
+    app.connect_activate(build_ui);
     app.run_with_args(&[] as &[&str]);
 }
