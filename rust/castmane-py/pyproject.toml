@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "castmane-core-py"
+description = "PyO3 bridge exposing castmane-core as castmane._core"
+requires-python = ">=3.10"
+license = { text = "GPL-3.0-or-later" }
+dynamic = ["version"]
+
+[tool.maturin]
+module-name = "castmane._core"
+# Mixed layout: host the extension inside the existing Python package.
+python-source = "../../src"
+manifest-path = "Cargo.toml"

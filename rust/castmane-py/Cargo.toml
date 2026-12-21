@@ -1,0 +1,18 @@
+[package]
+name = "castmane-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PyO3 bridge exposing castmane-core as castmane._core"
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+castmane-core = { path = "../castmane-core" }
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
+
+# maturin config (module-name castmane._core, python-source) lives in
+# pyproject.toml next to this crate — a [package.metadata.maturin]
+# section here is ignored in favour of it.

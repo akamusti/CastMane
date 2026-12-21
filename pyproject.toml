@@ -1,6 +1,6 @@
 [project]
 name = "castmane"
-version = "0.9.12"
+version = "0.9.13"
 description = "Crash-safe screen recorder for Linux (Wayland-first, Qt + GStreamer/FFmpeg)"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
@@ -13,6 +13,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.4"]
 packaging = ["pyinstaller>=6"]
+# Native Rust core (castmane._core): built separately with cargo/maturin,
+# not from this sdist/wheel — see rust/README.md. The extra exists so the
+# intent is discoverable; absence of the module is fine (Python fallback).
+rust = []
 
 [project.scripts]
 castmane = "castmane.__main__:main"
