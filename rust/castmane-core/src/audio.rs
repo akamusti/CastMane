@@ -107,10 +107,7 @@ mod tests {
 
     #[test]
     fn monitor_pick_first() {
-        let srcs: Vec<String> = ["a".into(), "sink.monitor".into(), "b.monitor".into()]
-            .iter()
-            .cloned()
-            .collect();
+        let srcs: Vec<String> = vec!["a".into(), "sink.monitor".into(), "b.monitor".into()];
         assert_eq!(detect_monitor_source(&srcs), "sink.monitor");
         assert_eq!(detect_monitor_source(&[]), "");
     }
