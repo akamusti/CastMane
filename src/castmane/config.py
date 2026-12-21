@@ -12,6 +12,16 @@ from .audio import normalize_audio_mode
 from .i18n import DEFAULT_LANGUAGE, normalize
 from .theme import DEFAULT_THEME, normalize_theme
 
+# Optional Rust core (Phase 2): settings parsing delegates to
+# castmane-core::config when the extension is built. The never-raise
+# guarantee of load()/from_dict()/save() is preserved on both paths
+# (Rust returns full defaults for unusable input, mirroring the
+# Python whole-file fallback for poisoned fields).
+try:
+    from . import _core as _rust_core
+except ImportError:  # extension not built on this machine
+    _rust_core = None  # type: ignore[assignment]
+
 #: Where UI preferences are remembered between runs.
 SETTINGS_PATH = Path.home() / ".config" / "castmane" / "settings.json"
 
@@ -35,6 +45,8 @@ MIN_FREE_MB = 100
 
 def sanitize_prefix(value: str) -> str:
     """Clamp a filename prefix to `[A-Za-z0-9_-]`, max 32 chars."""
+    if _rust_core is not None and isinstance(value, str):
+        return _rust_core.config_sanitize_prefix(value)
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (value or "").strip())
     cleaned = cleaned.strip("_") or "castmane"
     return cleaned[:32]
@@ -348,6 +360,20 @@ class AppConfig:
         back to defaults so old or hand-edited files never crash."""
         if not isinstance(data, dict):
             return cls()
+        if _rust_core is not None:
+            try:
+                normalized = json.loads(
+                    _rust_core.config_parse_settings(
+                        json.dumps(data, default=str)))
+            except (TypeError, ValueError):
+                return cls()
+            if not normalized.get("output_dir"):
+                normalized.pop("output_dir", None)  # "" = platform default
+            else:
+                normalized["output_dir"] = Path(normalized["output_dir"])
+            # __post_init__ re-normalisation is idempotent on the
+            # already-normalised values.
+            return cls(**normalized)
         try:
             legacy_gain = float(data.get("audio_gain", 1.0))
             cfg = cls(

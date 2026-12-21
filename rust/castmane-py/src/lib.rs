@@ -230,6 +230,19 @@ fn icons_kind(name: String) -> String {
     }
 }
 
+/// Parse settings JSON into a normalised settings JSON document.
+/// Never fails: unusable input yields the full defaults.
+#[pyfunction]
+fn config_parse_settings(text: String) -> String {
+    let value = castmane_core::config::parse_settings(&text);
+    serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[pyfunction]
+fn config_sanitize_prefix(value: String) -> String {
+    castmane_core::config::sanitize_prefix(&value)
+}
+
 #[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
     Ok(castmane_core::finalize_part(&tmp, &final_path)?)
@@ -384,6 +397,8 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(config_parse_settings, m)?)?;
+    m.add_function(wrap_pyfunction!(config_sanitize_prefix, m)?)?;
     m.add_function(wrap_pyfunction!(icons_geometry, m)?)?;
     m.add_function(wrap_pyfunction!(icons_kind, m)?)?;
     m.add_function(wrap_pyfunction!(theme_normalize, m)?)?;
