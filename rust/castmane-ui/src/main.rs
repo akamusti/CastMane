@@ -27,6 +27,7 @@ mod audio_page;
 mod capture_page;
 mod recording;
 mod region_page;
+mod settings_page;
 pub mod widgets;
 
 const APP_ID: &str = "com.github.akamusti.CastMane";
@@ -97,16 +98,58 @@ label.cm-status-error { background: #b42318; }
 .cm-mark-time { color: #211d19; font-variant-numeric: tabular-nums; }
 ";
 
-fn load_css() {
-    let provider = gtk4::CssProvider::new();
-    provider.load_from_string(CSS);
-    if let Some(display) = gtk4::gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+thread_local! {
+    static CSS_PROVIDERS: RefCell<Vec<gtk4::CssProvider>> = const { RefCell::new(Vec::new()) };
+}
+
+fn load_css(theme: &str) {
+    let Some(display) = gtk4::gdk::Display::default() else {
+        return;
+    };
+    CSS_PROVIDERS.with(|providers| {
+        let mut providers = providers.borrow_mut();
+        for provider in providers.drain(..) {
+            gtk4::style_context_remove_provider_for_display(&display, &provider);
+        }
+        let tokens = castmane_core::theme::get_theme(theme);
+        let colors = format!(
+            ".content {{ background: {canvas}; color: {text}; }}
+             .content .card {{ background: {surface}; border-color: {border}; }}
+             .content .page-title, .content .row-label, .content .cm-mark-time {{ color: {text}; }}
+             .content .page-sub, .content .row-hint, .content .cm-status-label {{ color: {muted}; }}
+             .content .cm-segmented {{ background: {sunken}; }}
+             .content .cm-segmented button {{ color: {soft}; }}
+             .content .cm-segmented button:checked {{ background: {ink}; color: {primary}; }}
+             .content .cm-switch:checked slider {{ background: {ink}; }}
+             .content .cm-record-button {{ background: {rec}; color: {primary}; }}
+             .content .cm-record-button-recording {{ background: {ink}; }}
+             .content .cm-record-button-paused {{ background: {paused}; }}
+             .content entry, .content spinbutton, .content dropdown button {{
+                background: {surface}; color: {text}; border-color: {border};
+             }}",
+            canvas = tokens["CANVAS"],
+            text = tokens["TEXT_MAIN"],
+            surface = tokens["SURFACE"],
+            border = tokens["HAIRLINE"],
+            muted = tokens["TEXT_MUTED"],
+            sunken = tokens["SURFACE_SUNKEN"],
+            soft = tokens["TEXT_SOFT"],
+            ink = tokens["INK"],
+            primary = tokens["PRIMARY_TEXT"],
+            rec = tokens["REC"],
+            paused = tokens["PAUSED"]
         );
-    }
+        for (index, css) in [CSS.to_string(), colors].iter().enumerate() {
+            let provider = gtk4::CssProvider::new();
+            provider.load_from_string(css);
+            gtk4::style_context_add_provider_for_display(
+                &display,
+                &provider,
+                gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + index as u32,
+            );
+            providers.push(provider);
+        }
+    });
 }
 
 fn nav_item(label: &str, active: bool, enabled: bool) -> Button {
@@ -151,7 +194,7 @@ fn build_sidebar(language: &str) -> (GtkBox, Vec<(&'static str, Button)>) {
         ("audio", "tab_audio", true),
         ("region", "tab_region", true),
         ("output", "tab_output", true),
-        ("settings", "tab_settings", false),
+        ("settings", "tab_settings", true),
     ] {
         let item = nav_item(
             &castmane_core::i18n::get(key, language),
@@ -167,6 +210,11 @@ fn build_sidebar(language: &str) -> (GtkBox, Vec<(&'static str, Button)>) {
 }
 
 fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
+    let language = config.settings()["language"]
+        .as_str()
+        .unwrap_or("en")
+        .to_owned();
+    let tr = |key: &str| castmane_core::i18n::get(key, &language);
     let page = GtkBox::new(Orientation::Vertical, 14);
     page.set_margin_top(22);
     page.set_margin_bottom(22);
@@ -174,14 +222,12 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     page.set_margin_end(26);
     page.set_valign(gtk4::Align::Start);
 
-    let title = Label::new(Some("Output"));
+    let title = Label::new(Some(&tr("tab_output")));
     title.add_css_class("page-title");
     title.set_halign(gtk4::Align::Start);
     page.append(&title);
 
-    let sub = Label::new(Some(
-        "Where finished recordings land, and how they are named.",
-    ));
+    let sub = Label::new(Some(&tr("output_hint")));
     sub.add_css_class("page-sub");
     sub.set_halign(gtk4::Align::Start);
     page.append(&sub);
@@ -190,7 +236,7 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     card.add_css_class("card");
 
     // Output folder row: entry + browse button.
-    let folder_label = Label::new(Some("Output folder"));
+    let folder_label = Label::new(Some(&tr("label_output_folder")));
     folder_label.add_css_class("row-label");
     folder_label.set_halign(gtk4::Align::Start);
     card.append(&folder_label);
@@ -201,12 +247,13 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     folder_entry.set_hexpand(true);
     folder_row.append(&folder_entry);
 
-    let browse = Button::with_label("Browse…");
+    let browse = Button::with_label(&tr("output_browse"));
+    let dialog_title = tr("label_output_folder");
     let entry_for_dialog = folder_entry.clone();
     let window_for_dialog = window.clone();
     browse.connect_clicked(move |_| {
         let dialog = FileDialog::new();
-        dialog.set_title("Choose output folder");
+        dialog.set_title(&dialog_title);
         let entry = entry_for_dialog.clone();
         dialog.select_folder(
             Some(&window_for_dialog),
@@ -223,13 +270,13 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     folder_row.append(&browse);
     card.append(&folder_row);
 
-    let folder_hint = Label::new(Some("Finished files land here. Needs ~100 MB free."));
+    let folder_hint = Label::new(Some(&tr("output_hint")));
     folder_hint.add_css_class("row-hint");
     folder_hint.set_halign(gtk4::Align::Start);
     card.append(&folder_hint);
 
     // Format row: MP4 | MKV segmented control.
-    let format_label = Label::new(Some("Format"));
+    let format_label = Label::new(Some(&tr("label_format")));
     format_label.add_css_class("row-label");
     format_label.set_halign(gtk4::Align::Start);
     format_label.set_margin_top(6);
@@ -239,13 +286,13 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     format.widget().set_halign(gtk4::Align::Start);
     card.append(format.widget());
 
-    let format_hint = Label::new(Some("MP4 plays everywhere. MKV skips the remux on stop."));
+    let format_hint = Label::new(Some(&tr("format_hint")));
     format_hint.add_css_class("row-hint");
     format_hint.set_halign(gtk4::Align::Start);
     card.append(&format_hint);
 
     // Filename prefix row.
-    let prefix_label = Label::new(Some("Filename prefix"));
+    let prefix_label = Label::new(Some(&tr("label_prefix")));
     prefix_label.add_css_class("row-label");
     prefix_label.set_halign(gtk4::Align::Start);
     prefix_label.set_margin_top(6);
@@ -256,9 +303,7 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     prefix_entry.set_hexpand(true);
     card.append(&prefix_entry);
 
-    let prefix_hint = Label::new(Some(
-        "Letters, digits, - and _ only. A timestamp is appended automatically.",
-    ));
+    let prefix_hint = Label::new(Some(&tr("prefix_hint")));
     prefix_hint.add_css_class("row-hint");
     prefix_hint.set_halign(gtk4::Align::Start);
     card.append(&prefix_hint);
@@ -266,7 +311,10 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     page.append(&card);
 
     let actions = GtkBox::new(Orientation::Horizontal, 10);
-    let save = Button::with_label("Save output settings");
+    let save = Button::with_label(&tr("settings_save"));
+    let saved = tr("settings_saved");
+    let failed = tr("settings_save_failed");
+    let invalid = tr("label_output_folder");
     save.set_halign(gtk4::Align::Start);
     let feedback = Label::new(None);
     feedback.add_css_class("page-sub");
@@ -276,7 +324,7 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     save.connect_clicked(move |_| {
         let dir = folder_entry.text();
         if dir.trim().is_empty() {
-            feedback.set_text("Choose an output folder.");
+            feedback.set_text(&invalid);
             return;
         }
         // Read the latest document so saving Output retains changes from other tabs.
@@ -292,9 +340,9 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
         match AppConfig::settings_path() {
             Some(path) if updated.save(&path) => {
                 prefix_entry.set_text(&updated.filename_prefix);
-                feedback.set_text("Output settings saved.");
+                feedback.set_text(&saved);
             }
-            _ => feedback.set_text("Could not save output settings."),
+            _ => feedback.set_text(&failed),
         }
     });
 
@@ -344,6 +392,7 @@ fn format_elapsed(seconds: u64) -> String {
 }
 
 struct Studio {
+    language: String,
     state: StudioState,
     recording: Option<recording::Recording>,
     elapsed: Elapsed,
@@ -360,36 +409,37 @@ impl Studio {
         let (button, label, dot, status) = match self.state {
             StudioState::Idle => (
                 RecordButtonState::Idle,
-                "Record",
+                "rec_start",
                 StatusDotState::Idle,
-                "Idle",
+                "studio_idle",
             ),
             StudioState::Starting => (
                 RecordButtonState::Idle,
-                "Cancel",
+                "studio_cancel",
                 StatusDotState::Idle,
-                "Starting",
+                "studio_starting",
             ),
             StudioState::Recording => (
                 RecordButtonState::Recording,
-                "Stop",
+                "rec_stop",
                 StatusDotState::Recording,
-                "Recording",
+                "pill_recording",
             ),
             StudioState::Paused => (
                 RecordButtonState::Paused,
-                "Stop",
+                "rec_stop",
                 StatusDotState::Paused,
-                "Paused",
+                "pill_paused",
             ),
             StudioState::Stopping => (
                 RecordButtonState::Recording,
-                "Stopping…",
+                "studio_stopping",
                 StatusDotState::Idle,
-                "Stopping",
+                "studio_stopping",
             ),
         };
-        self.record.set_state(button, label);
+        self.record
+            .set_state(button, &castmane_core::i18n::get(label, &self.language));
         self.record
             .widget()
             .set_sensitive(self.state != StudioState::Stopping);
@@ -397,12 +447,16 @@ impl Studio {
             self.state,
             StudioState::Recording | StudioState::Paused
         ));
-        self.pause.set_label(if self.state == StudioState::Paused {
-            "Resume"
-        } else {
-            "Pause"
-        });
-        self.status.set_state(dot, status);
+        self.pause.set_label(&castmane_core::i18n::get(
+            if self.state == StudioState::Paused {
+                "resume"
+            } else {
+                "pause"
+            },
+            &self.language,
+        ));
+        self.status
+            .set_state(dot, &castmane_core::i18n::get(status, &self.language));
         self.timer.set_text(&format_elapsed(self.elapsed.seconds()));
     }
 
@@ -422,14 +476,14 @@ fn load_config() -> AppConfig {
         .unwrap_or_default()
 }
 
-fn build_studio(window: &ApplicationWindow) -> GtkBox {
+fn build_studio(window: &ApplicationWindow, language: &str) -> (GtkBox, Rc<RefCell<Studio>>) {
     let page = GtkBox::new(Orientation::Vertical, 14);
     page.set_margin_top(22);
     page.set_margin_bottom(22);
     page.set_margin_start(26);
     page.set_margin_end(26);
     page.set_valign(gtk4::Align::Start);
-    let title = Label::new(Some("Studio"));
+    let title = Label::new(Some(&castmane_core::i18n::get("tab_studio", language)));
     title.add_css_class("page-title");
     title.set_halign(gtk4::Align::Start);
     page.append(&title);
@@ -455,6 +509,7 @@ fn build_studio(window: &ApplicationWindow) -> GtkBox {
     page.append(&card);
 
     let studio = Rc::new(RefCell::new(Studio {
+        language: language.into(),
         state: StudioState::Idle,
         recording: None,
         elapsed: Elapsed::default(),
@@ -509,6 +564,7 @@ fn build_studio(window: &ApplicationWindow) -> GtkBox {
             gtk4::glib::Propagation::Proceed
         }
     });
+    let studio_handle = Rc::clone(&studio);
     let window = window.downgrade();
     gtk4::glib::timeout_add_local(Duration::from_millis(100), move || {
         let Some(window) = window.upgrade() else {
@@ -556,11 +612,13 @@ fn build_studio(window: &ApplicationWindow) -> GtkBox {
             gtk4::glib::ControlFlow::Continue
         }
     });
-    page
+    (page, studio_handle)
 }
 
 fn build_ui(app: &Application) {
-    load_css();
+    let config = load_config();
+    let theme = config.ui_theme();
+    load_css(&theme);
     let window = ApplicationWindow::builder()
         .application(app)
         .title("CastMane")
@@ -570,7 +628,6 @@ fn build_ui(app: &Application) {
 
     let root = GtkBox::new(Orientation::Horizontal, 0);
     root.add_css_class("content");
-    let config = load_config();
     let language = config.settings()["language"]
         .as_str()
         .unwrap_or("en")
@@ -581,11 +638,36 @@ fn build_ui(app: &Application) {
     let scrolled = ScrolledWindow::new();
     scrolled.set_hexpand(true);
     let stack = gtk4::Stack::new();
-    stack.add_named(&build_studio(&window), Some("studio"));
+    let (studio_page, studio) = build_studio(&window, &language);
+    stack.add_named(&studio_page, Some("studio"));
     stack.add_named(&capture_page::build(&language), Some("capture"));
     stack.add_named(&audio_page::build(&language), Some("audio"));
     stack.add_named(&region_page::build(&language), Some("region"));
     stack.add_named(&build_output_page(&window, config), Some("output"));
+    let settings_window = window.downgrade();
+    let old_language = language.clone();
+    let settings = settings_page::build(&language, &theme, move |new_language, theme| {
+        load_css(&theme);
+        if new_language == old_language {
+            return;
+        }
+        let window = settings_window.clone();
+        let studio = Rc::clone(&studio);
+        gtk4::glib::timeout_add_local(Duration::from_millis(200), move || {
+            let Some(window) = window.upgrade() else {
+                return gtk4::glib::ControlFlow::Break;
+            };
+            if studio.borrow().recording.is_some() {
+                return gtk4::glib::ControlFlow::Continue;
+            }
+            if let Some(app) = window.application() {
+                build_ui(&app);
+                window.close();
+            }
+            gtk4::glib::ControlFlow::Break
+        });
+    });
+    stack.add_named(&settings, Some("settings"));
     stack.set_visible_child_name("studio");
     scrolled.set_child(Some(&stack));
     for (name, button) in &navigation {

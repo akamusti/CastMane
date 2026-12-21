@@ -1,4 +1,4 @@
-//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 200 keys each).
+//! Generated from `src/castmane/i18n.py` STRINGS (en + tr, 207 keys each).
 //! Regenerate by dumping STRINGS through the same table format; do not hand-edit.
 
 pub static EN: &[(&str, &str)] = &[
@@ -158,6 +158,9 @@ pub static EN: &[(&str, &str)] = &[
     ("replay_seconds", "Keep (s)"),
     ("resume", "Resume"),
     ("saved", "Saved: {out}"),
+    ("settings_save", "Save settings"),
+    ("settings_save_failed", "Could not save settings."),
+    ("settings_saved", "Settings saved."),
     ("shortcut_folder", "Folder"),
     ("shortcut_pause", "Pause"),
     ("shortcut_record", "Record"),
@@ -177,7 +180,11 @@ pub static EN: &[(&str, &str)] = &[
     ("start_failed", "Could not start: {err}"),
     ("status_ready", "Ready — {backend}"),
     ("status_x11", "X11 detected: ffmpeg backend active. The portal backend kicks in on a Wayland session."),
+    ("studio_cancel", "Cancel"),
+    ("studio_idle", "Idle"),
     ("studio_preview", "Preview"),
+    ("studio_starting", "Starting"),
+    ("studio_stopping", "Stopping…"),
     ("subtitle", "Crash-safe screen recorder"),
     ("tab_audio", "Audio"),
     ("tab_capture", "Capture"),
@@ -361,6 +368,9 @@ pub static TR: &[(&str, &str)] = &[
     ("replay_seconds", "Sakla (sn)"),
     ("resume", "Sürdür"),
     ("saved", "Kurtarıldı: {out}"),
+    ("settings_save", "Ayarları kaydet"),
+    ("settings_save_failed", "Ayarlar kaydedilemedi."),
+    ("settings_saved", "Ayarlar kaydedildi."),
     ("shortcut_folder", "Klasör"),
     ("shortcut_pause", "Duraklat"),
     ("shortcut_record", "Kayıt"),
@@ -380,7 +390,11 @@ pub static TR: &[(&str, &str)] = &[
     ("start_failed", "Başlatılamadı: {err}"),
     ("status_ready", "Hazır — {backend}"),
     ("status_x11", "X11 algılandı: ffmpeg backend aktif. Wayland oturumunda portal backend devreye girer."),
+    ("studio_cancel", "İptal"),
+    ("studio_idle", "Hazır"),
     ("studio_preview", "Önizleme"),
+    ("studio_starting", "Başlatılıyor"),
+    ("studio_stopping", "Durduruluyor…"),
     ("subtitle", "Çökmeye dayanıklı ekran kaydedici"),
     ("tab_audio", "Ses"),
     ("tab_capture", "Kayıt"),
