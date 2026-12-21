@@ -186,6 +186,50 @@ fn theme_luminance(hex_color: String) -> Option<f64> {
     castmane_core::theme::relative_luminance(&hex_color)
 }
 
+/// Icon geometry as (op, coords) pairs replayable onto QPainterPath.
+/// Ops: move_to, line_to, close, rounded_rect(x,y,w,h,rx,ry),
+/// ellipse(x,y,w,h), arc_move(x,y,w,h,start),
+/// arc_to(x,y,w,h,start,sweep), quad_to(cx,cy,x,y).
+#[pyfunction]
+fn icons_geometry(name: String) -> Option<Vec<(String, Vec<f64>)>> {
+    use castmane_core::icons::Cmd;
+    let cmds = castmane_core::icons::geometry(&name)?;
+    Some(
+        cmds.into_iter()
+            .map(|c| match c {
+                Cmd::MoveTo(x, y) => ("move_to".to_string(), vec![x, y]),
+                Cmd::LineTo(x, y) => ("line_to".to_string(), vec![x, y]),
+                Cmd::Close => ("close".to_string(), vec![]),
+                Cmd::RoundedRect { x, y, w, h, rx, ry } => {
+                    ("rounded_rect".to_string(), vec![x, y, w, h, rx, ry])
+                }
+                Cmd::Ellipse { x, y, w, h } => ("ellipse".to_string(), vec![x, y, w, h]),
+                Cmd::ArcMove { x, y, w, h, start } => {
+                    ("arc_move".to_string(), vec![x, y, w, h, start])
+                }
+                Cmd::ArcTo {
+                    x,
+                    y,
+                    w,
+                    h,
+                    start,
+                    sweep,
+                } => ("arc_to".to_string(), vec![x, y, w, h, start, sweep]),
+                Cmd::QuadTo { cx, cy, x, y } => ("quad_to".to_string(), vec![cx, cy, x, y]),
+            })
+            .collect(),
+    )
+}
+
+#[pyfunction]
+fn icons_kind(name: String) -> String {
+    match castmane_core::icons::kind(&name) {
+        Some(castmane_core::icons::IconKind::Stroked) => "stroked".to_string(),
+        Some(castmane_core::icons::IconKind::Filled) => "filled".to_string(),
+        None => String::new(),
+    }
+}
+
 #[pyfunction]
 fn finalize_part(tmp: PathBuf, final_path: PathBuf) -> PyResult<Option<PathBuf>> {
     Ok(castmane_core::finalize_part(&tmp, &final_path)?)
@@ -340,6 +384,8 @@ fn version() -> &'static str {
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(icons_geometry, m)?)?;
+    m.add_function(wrap_pyfunction!(icons_kind, m)?)?;
     m.add_function(wrap_pyfunction!(theme_normalize, m)?)?;
     m.add_function(wrap_pyfunction!(theme_table, m)?)?;
     m.add_function(wrap_pyfunction!(theme_supported, m)?)?;
