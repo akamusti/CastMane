@@ -21,12 +21,27 @@ from pathlib import Path
 
 from .config import AppConfig
 
+# Optional Rust core (Phase 1 wiring, see docs/RUST_MIGRATION_ROADMAP.md):
+# when the `castmane._core` extension is built it backs the `.part`
+# helpers below; when it is absent the pure-Python implementations run.
+# Either way the observable behaviour is identical — the Rust side is
+# pinned to the Python reference by tests/test_rust_core.py. The
+# extension returns paths as `str` (PyO3 PathBuf conversion), so the
+# wrappers convert results back to `Path` to keep the public types.
+try:
+    from . import _core as _rust_core
+except ImportError:  # extension not built on this machine
+    _rust_core = None  # type: ignore[assignment]
+
 
 def finalize_part(tmp: Path, final: Path) -> Path | None:
     """Crash-safe finish: atomically rename `.part` to final if healthy.
 
     On kill/crash the `.part` file stays in place and remains playable
     thanks to fragmented MP4."""
+    if _rust_core is not None:
+        done = _rust_core.finalize_part(tmp, final)
+        return Path(done) if done is not None else None
     if tmp.exists() and tmp.stat().st_size > 0:
         os.replace(tmp, final)
         return final
@@ -35,6 +50,8 @@ def finalize_part(tmp: Path, final: Path) -> Path | None:
 
 def final_name_for_part(tmp: Path) -> Path:
     """Strip the trailing `.part` suffix: `take.mp4.part` -> `take.mp4`."""
+    if _rust_core is not None:
+        return Path(_rust_core.final_name_for_part(tmp))
     name = tmp.name
     if name.endswith(".part"):
         return tmp.with_name(name[: -len(".part")])
@@ -46,6 +63,8 @@ def find_stale_parts(output_dir: Path) -> list[Path]:
 
     Never raises: an unreadable output dir means "nothing to recover".
     """
+    if _rust_core is not None:
+        return [Path(p) for p in _rust_core.find_stale_parts(output_dir)]
     try:
         target = Path(output_dir)
         if not target.is_dir():
@@ -60,6 +79,9 @@ def recover_part(tmp: Path) -> Path | None:
 
     Empty files are not promoted (same rule as `finalize_part`).
     """
+    if _rust_core is not None:
+        done = _rust_core.recover_part(tmp)
+        return Path(done) if done is not None else None
     return finalize_part(Path(tmp), final_name_for_part(Path(tmp)))
 
 
