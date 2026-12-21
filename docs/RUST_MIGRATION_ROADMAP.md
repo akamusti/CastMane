@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Next: Phase 3 UI (toolkit decision pending). Current version: 0.9.21.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit decided (GTK4-rs) + skeleton done, with a **brand-new interface design** (old Qt UI is not the visual template). Current version: 0.9.22.
 
 ## Why incremental?
 
@@ -49,9 +49,11 @@ Scope: `config.py` (414), `i18n.py` (403), `audio.py` (94), `theme.py` (412), `i
 
 ## Phase 3 — UI (largest piece of work)
 
+**Design direction (decided 2026-12-21): a brand-new interface, not a replica of the old Qt UI.** The user found the old interface poor and explicitly wants a fresh design. Behaviour and feature parity with the Python UI still apply (record/stop/pause/replay, tabs' contents, tray, shortcuts, theme/i18n switching, recovery flow) — but layout, visual language and widget composition are designed from scratch for GTK4, not translated widget-for-widget from `app.py`. When in doubt: keep the behaviour, drop the old look.
+
 Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168).
 
-- [ ] Toolkit choice: **GTK4-rs is recommended** (Wayland support, works alongside the existing GStreamer/FFmpeg processes). `slint`/`iced` are alternatives — this is an architectural decision and needs user approval.
+- [x] Toolkit choice: **GTK4-rs — decided 2026-12-21 with user approval** (Wayland support, works alongside the existing GStreamer/FFmpeg processes). `rust/castmane-ui` skeleton builds and opens a window (verified: `--version` smoke + 3s live run). Build needs GTK4 dev files (`sudo dnf install gtk4-devel` on Fedora; see `rust/README.md`).
 - [ ] Custom widgets: `Switch`, `SegmentedControl`, `RecordButton`, `StatusDot`, `MarkTile`.
 - [ ] Tabs: Studio / Capture / Audio / Region / Output / Settings, plus transport and status bar.
 - [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.

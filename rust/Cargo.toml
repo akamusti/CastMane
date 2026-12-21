@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["castmane-core", "castmane-py"]
+members = ["castmane-core", "castmane-py", "castmane-ui"]
 
 [workspace.package]
 edition = "2021"
 license = "GPL-3.0-or-later"
-version = "0.9.21"
+version = "0.9.22"
 
 [profile.release]
 lto = true

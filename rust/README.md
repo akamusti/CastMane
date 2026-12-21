@@ -33,3 +33,15 @@ maturin build --release --manifest-path rust/castmane-py/Cargo.toml \
 
 The copied `.so` is git-ignored (`*.so`); CI without a Rust build simply
 skips `tests/test_rust_core.py`.
+
+## GTK4 UI crate (`castmane-ui`, Phase 3)
+
+```sh
+# Fedora: system GTK4 development files (headers + pkg-config)
+sudo dnf install gtk4-devel
+cargo build --manifest-path rust/Cargo.toml -p castmane-ui
+./rust/target/debug/castmane-ui --version
+```
+
+The workspace build of `castmane-core`/`castmane-py` does not need GTK;
+only the `castmane-ui` binary does.

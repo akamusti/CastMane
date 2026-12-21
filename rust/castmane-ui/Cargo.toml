@@ -1,0 +1,13 @@
+[package]
+name = "castmane-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CastMane GTK4 UI (Phase 3 pilot skeleton)"
+
+[[bin]]
+name = "castmane-ui"
+path = "src/main.rs"
+
+[dependencies]
+gtk4 = "0.10"
