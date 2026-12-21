@@ -1,0 +1,10 @@
+[package]
+name = "castmane-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Crash-safe recording core (pure Rust, no Python dependency)"
+
+[lib]
+name = "castmane_core"
+path = "src/lib.rs"

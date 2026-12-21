@@ -14,10 +14,10 @@ Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation bu
 
 ## Phase 0 — Preparation (no behavior change)
 
-- [ ] Create a Cargo workspace and `castmane-core` crate under `rust/` (independent of Python packaging).
-- [ ] Add a PyO3 + maturin bridge `castmane._core` callable from Python; register it as an optional dependency in `pyproject.toml`.
-- [ ] Golden test set: pin the existing pytest suite as reference behavior; rerun the same scenarios through Rust in every phase.
-- [ ] `ffprobe` evidence: save the codec/container/metadata output of current recordings as fixtures.
+- [x] Create a Cargo workspace and `castmane-core` crate under `rust/` (independent of Python packaging).
+- [x] Add a PyO3 + maturin bridge `castmane._core` callable from Python; register it as an optional dependency in `pyproject.toml`.
+- [x] Golden test set: pin the existing pytest suite as reference behavior; rerun the same scenarios through Rust in every phase (`tests/test_rust_core.py` parity tests).
+- [x] `ffprobe` evidence: save the codec/container/metadata output of current recordings as fixtures (`tests/fixtures/ffprobe_reference.json`).
 
 **Exit criteria:** the Rust module imports from Python, no behavior changed, `pytest -q` + `ruff check` clean.
 
@@ -25,7 +25,7 @@ Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation bu
 
 Scope: `src/castmane/recorder.py` (392), `src/castmane/backends/portal.py` (641), `src/castmane/backends/__init__.py` (23).
 
-- [ ] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are.
+- [x] Port `finalize_part`, `final_name_for_part`, `find_stale_parts`, `recover_part` to Rust. Keep the empty/zero-byte rules exactly as they are. (Done in Phase 0's PR: implemented in `castmane-core` and exposed via `castmane._core`; wiring `recorder.py` to call it is the follow-up.)
 - [ ] Port `FfmpegX11Recorder` to `std::process::Command` (arguments as a list, no `shell`) and the signal order to `nix`.
 - [ ] Port `PortalRecorder` to `zbus` for ScreenCast D-Bus; keep runtime signature discovery (session_handle type, `Start` argument order — no hardcoding); keep `gst-launch` as a subprocess.
 - [ ] Backend selection stays `WAYLAND_DISPLAY` / `XDG_SESSION_TYPE`; no manual override.

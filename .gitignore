@@ -1,5 +1,8 @@
 __pycache__/
 *.pyc
+# Rust workspace build output + locally copied PyO3 extension
+rust/target/
+*.so
 .venv/
 .venv-appimage/
 venv/
