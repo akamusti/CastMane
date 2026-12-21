@@ -21,6 +21,15 @@ from PySide6.QtGui import (
     QTransform,
 )
 
+# Optional Rust core (Phase 2): outline data lives in
+# castmane-core::icons; _geometry replays the commands onto a
+# QPainterPath with the same Qt calls. Absent extension = the
+# hand-written branches below.
+try:
+    from . import _core as _rust_core
+except ImportError:  # extension not built on this machine
+    _rust_core = None  # type: ignore[assignment]
+
 # Icons stroked with a pen: monitors, gauges, frames, glyph outlines.
 _STROKED = (
     "monitor",
@@ -42,8 +51,35 @@ _FILLED = ("dot", "stop", "pause", "play", "sparkle")
 _STROKE = 0.09
 
 
+def _geometry_rust(name: str) -> QPainterPath:
+    """Replay the Rust geometry commands onto a QPainterPath using
+    the identical Qt calls the hand-written version makes."""
+    p = QPainterPath()
+    for op, c in _rust_core.icons_geometry(name) or []:
+        if op == "move_to":
+            p.moveTo(c[0], c[1])
+        elif op == "line_to":
+            p.lineTo(c[0], c[1])
+        elif op == "close":
+            p.closeSubpath()
+        elif op == "rounded_rect":
+            p.addRoundedRect(QRectF(c[0], c[1], c[2], c[3]), c[4], c[5])
+        elif op == "ellipse":
+            p.addEllipse(QRectF(c[0], c[1], c[2], c[3]))
+        elif op == "arc_move":
+            # PySide >= 6.12 renamed arcMove -> arcMoveTo.
+            (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(c[0], c[1], c[2], c[3]), c[4])
+        elif op == "arc_to":
+            p.arcTo(QRectF(c[0], c[1], c[2], c[3]), c[4], c[5])
+        elif op == "quad_to":
+            p.quadTo(c[0], c[1], c[2], c[3])
+    return p
+
+
 def _geometry(name: str) -> QPainterPath:
     """Return the icon outline in a 0..1 coordinate box."""
+    if _rust_core is not None:
+        return _geometry_rust(name)
     p = QPainterPath()
     if name == "monitor":
         p.addRoundedRect(QRectF(0.07, 0.14, 0.86, 0.56), 0.11, 0.11)
@@ -98,7 +134,7 @@ def _geometry(name: str) -> QPainterPath:
         p.lineTo(inset, 1 - inset - arm)
     elif name == "power":
         # Open arc on the top-left..top-right, plus the vertical stem.
-        p.arcMove(QRectF(0.22, 0.22, 0.56, 0.56), 56)
+        (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(0.22, 0.22, 0.56, 0.56), 56)
         p.arcTo(QRectF(0.22, 0.22, 0.56, 0.56), 56, 248)
         p.moveTo(0.5, 0.08)
         p.lineTo(0.5, 0.36)
@@ -129,7 +165,7 @@ def _geometry(name: str) -> QPainterPath:
         p.closeSubpath()
     elif name == "refresh":
         # 270 deg circular arc with an arrow tip
-        p.arcMove(QRectF(0.20, 0.20, 0.60, 0.60), 45)
+        (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(0.20, 0.20, 0.60, 0.60), 45)
         p.arcTo(QRectF(0.20, 0.20, 0.60, 0.60), 45, 270)
         # arrow head at top
         p.moveTo(0.50, 0.10)
@@ -138,7 +174,7 @@ def _geometry(name: str) -> QPainterPath:
     elif name == "mic":
         # Mic capsule + stand
         p.addRoundedRect(QRectF(0.38, 0.15, 0.24, 0.44), 0.12, 0.12)
-        p.arcMove(QRectF(0.26, 0.28, 0.48, 0.42), 0)
+        (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(0.26, 0.28, 0.48, 0.42), 0)
         p.arcTo(QRectF(0.26, 0.28, 0.48, 0.42), 0, -180)
         p.moveTo(0.50, 0.70)
         p.lineTo(0.50, 0.85)
@@ -154,9 +190,9 @@ def _geometry(name: str) -> QPainterPath:
         p.lineTo(0.18, 0.62)
         p.closeSubpath()
         # Sound waves
-        p.arcMove(QRectF(0.42, 0.35, 0.30, 0.30), -45)
+        (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(0.42, 0.35, 0.30, 0.30), -45)
         p.arcTo(QRectF(0.42, 0.35, 0.30, 0.30), -45, 90)
-        p.arcMove(QRectF(0.35, 0.24, 0.48, 0.52), -45)
+        (getattr(p, "arcMoveTo", None) or p.arcMove)(QRectF(0.35, 0.24, 0.48, 0.52), -45)
         p.arcTo(QRectF(0.35, 0.24, 0.48, 0.52), -45, 90)
     elif name == "sparkle":
         # 4-pointed sparkle / star

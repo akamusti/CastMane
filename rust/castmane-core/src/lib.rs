@@ -10,6 +10,7 @@
 pub mod audio;
 pub mod i18n;
 pub mod i18n_data;
+pub mod icons;
 pub mod portal;
 pub mod proc;
 pub mod theme;
