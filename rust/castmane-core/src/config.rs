@@ -18,6 +18,98 @@
 //! - `bool("false")` is `True` in Python — `py_bool` replicates that.
 
 use serde_json::{Map, Number, Value};
+use std::path::{Path, PathBuf};
+
+/// Output settings shared with the Python AppConfig settings.json file.
+/// Keep the original document so editing Output cannot discard other tabs'
+/// settings (including keys from newer versions).
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    pub output_dir: PathBuf,
+    pub output_format: String,
+    pub filename_prefix: String,
+    document: Map<String, Value>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+        let output_dir = home
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join("Videos/CastMane");
+        Self {
+            output_dir,
+            output_format: "mp4".into(),
+            filename_prefix: "castmane".into(),
+            document: Map::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Match Python's ~/.config/castmane/settings.json location.
+    pub fn settings_path() -> Option<PathBuf> {
+        std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(|h| PathBuf::from(h).join(".config/castmane/settings.json"))
+    }
+
+    /// Missing, unreadable or malformed settings use defaults.
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(Value::Object(document)) = serde_json::from_str(&text) else {
+            return Self::default();
+        };
+        let normalized = parse_settings(&text);
+        let mut config = Self::default();
+        if let Some(dir) = normalized["output_dir"].as_str().filter(|s| !s.is_empty()) {
+            config.output_dir = PathBuf::from(dir);
+        }
+        config.output_format = normalized["output_format"].as_str().unwrap_or("mp4").into();
+        config.filename_prefix = normalized["filename_prefix"]
+            .as_str()
+            .unwrap_or("castmane")
+            .into();
+        if !poisoned_settings(&document) {
+            config.document = document;
+        }
+        config
+    }
+
+    /// Save without panicking. Return false on I/O errors for the UI to report.
+    pub fn save(&self, path: &Path) -> bool {
+        let mut document = self.document.clone();
+        let Some(dir) = self.output_dir.to_str() else {
+            return false;
+        };
+        document.insert("output_dir".into(), Value::from(dir));
+        let format = self
+            .output_format
+            .trim()
+            .trim_start_matches('.')
+            .to_lowercase();
+        document.insert(
+            "output_format".into(),
+            Value::from(if format == "mkv" { "mkv" } else { "mp4" }),
+        );
+        document.insert(
+            "filename_prefix".into(),
+            Value::from(sanitize_prefix(&self.filename_prefix)),
+        );
+        let Ok(bytes) = serde_json::to_vec_pretty(&document) else {
+            return false;
+        };
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            if std::fs::create_dir_all(parent).is_err() {
+                return false;
+            }
+        }
+        std::fs::write(path, bytes).is_ok()
+    }
+}
 
 use crate::audio;
 use crate::i18n;
@@ -120,6 +212,16 @@ fn str_field(obj: &Map<String, Value>, key: &str, default: &str) -> String {
     get(obj, key)
         .and_then(py_string)
         .unwrap_or_else(|| default.to_string())
+}
+
+fn poisoned_settings(obj: &Map<String, Value>) -> bool {
+    ["audio_gain", "mic_gain", "desktop_gain"]
+        .iter()
+        .any(|k| get(obj, k).is_some_and(|v| py_float(v).is_none()))
+        || ["region_x", "region_y", "region_w", "region_h"]
+            .iter()
+            .any(|k| get(obj, k).is_some_and(|v| py_int(v).is_none()))
+        || get(obj, "output_dir").is_some_and(|v| py_string(v).is_none())
 }
 
 fn clamp_camera_position_str(raw: Option<&Value>, default: f64) -> f64 {
@@ -227,14 +329,7 @@ pub fn parse_settings(text: &str) -> Value {
 
     // Poison fields: Python's from_dict conversions here raise
     // TypeError/ValueError and the whole file falls back to defaults.
-    let poisoned = ["audio_gain", "mic_gain", "desktop_gain"]
-        .iter()
-        .any(|k| get(obj, k).is_some_and(|v| py_float(v).is_none()))
-        || ["region_x", "region_y", "region_w", "region_h"]
-            .iter()
-            .any(|k| get(obj, k).is_some_and(|v| py_int(v).is_none()))
-        || get(obj, "output_dir").is_some_and(|v| py_string(v).is_none());
-    if poisoned {
+    if poisoned_settings(obj) {
         return Value::Object(defaults());
     }
 
@@ -399,6 +494,56 @@ pub fn parse_settings(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn test_dir() -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        std::env::temp_dir().join(format!(
+            "castmane-config-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn output_settings_survive_reload_without_losing_other_settings() {
+        let dir = test_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"language":"tr","future_option":42}"#).unwrap();
+        let mut config = AppConfig::load(&path);
+        config.output_dir = dir.join("My recordings");
+        config.output_format = "mkv".into();
+        config.filename_prefix = "my video!".into();
+        assert!(config.save(&path));
+
+        let reloaded = AppConfig::load(&path);
+        assert_eq!(reloaded.output_dir, dir.join("My recordings"));
+        assert_eq!(reloaded.output_format, "mkv");
+        assert_eq!(reloaded.filename_prefix, "my_video");
+        let document: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(document["language"], "tr");
+        assert_eq!(document["future_option"], 42);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn broken_settings_and_failed_saves_are_safe() {
+        let dir = test_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        for content in ["{", "[]", r#"{"region_x":"bad","output_format":"mkv"}"#] {
+            std::fs::write(&path, content).unwrap();
+            let mut config = AppConfig::load(&path);
+            assert_eq!(config.output_format, "mp4");
+            config.output_format = "mkv".into();
+            assert!(config.save(&path));
+            assert_eq!(AppConfig::load(&path).output_format, "mkv");
+            assert!(!config.save(&dir));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn get_str(v: &Value, k: &str) -> String {
         v[k].as_str().unwrap().to_string()

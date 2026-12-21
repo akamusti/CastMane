@@ -10,4 +10,5 @@ name = "castmane-ui"
 path = "src/main.rs"
 
 [dependencies]
+castmane-core = { path = "../castmane-core" }
 gtk4 = { version = "0.10", features = ["v4_12"] }
