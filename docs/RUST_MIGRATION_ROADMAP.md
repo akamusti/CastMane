@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton done, Output pilot page done, with a **brand-new interface design** (old Qt UI is not the visual template). Custom widgets next. Current version: 0.9.23.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton, Output pilot page, and reusable custom widgets are done, with a **brand-new interface design** (old Qt UI is not the visual template). Next: remaining tabs. Current version: 0.9.24.
 
 ## Why incremental?
 
@@ -54,7 +54,7 @@ Scope: `config.py` (414), `i18n.py` (403), `audio.py` (94), `theme.py` (412), `i
 Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168).
 
 - [x] Toolkit choice: **GTK4-rs — decided 2026-12-21 with user approval** (Wayland support, works alongside the existing GStreamer/FFmpeg processes). `rust/castmane-ui` skeleton builds and opens a window (verified: `--version` smoke + 3s live run). Build needs GTK4 dev files (`sudo dnf install gtk4-devel` on Fedora; see `rust/README.md`).
-- [ ] Custom widgets: `Switch`, `SegmentedControl`, `RecordButton`, `StatusDot`, `MarkTile`.
+- [x] Custom widgets: `Switch`, `SegmentedControl`, `RecordButton`, `StatusDot`, `MarkTile`. (Implemented as reusable GTK controls in `castmane-ui::widgets`; the Output page now uses `SegmentedControl` for the MP4/MKV choice. The remaining controls are available for the later transport and tab work without adding a demo panel to the pilot.)
 - [ ] Tabs: Studio / Capture / Audio / Region / Output / Settings, plus transport and status bar.
 - [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.
 - [ ] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior.
@@ -66,7 +66,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 
 - [ ] PyInstaller → `cargo build --release` + AppImage; update `packaging/build-appimage.sh`, keep using `.venv-appimage`, never touch the normal `.venv`.
 - [ ] Update `README.md` and `README.tr.md` in sync.
-- [ ] No version jumping: current version is 0.9.16 (Phase 0/1 landed as patch bumps); minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
+- [ ] No version jumping: current version is 0.9.24; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
 - [ ] Smoke test: `AppImage --help` and offscreen startup.
 - [ ] `.AppImage`, `AppDir/`, `build/` and `dist/` must never be committed (release assets only).
 
