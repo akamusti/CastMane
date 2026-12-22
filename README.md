@@ -278,9 +278,8 @@ across `xdg-desktop-portal` versions.
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep recordings-related test
-evidence (`ffprobe` output, steps to reproduce) in bug reports about lost or
-corrupt footage — crash-safety is the point of this app.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, tests, and
+the branch/PR workflow.
 
 ## License
 
