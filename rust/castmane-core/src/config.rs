@@ -729,8 +729,10 @@ mod tests {
     fn audio_and_capture_preserve_each_other_and_output() {
         let dir = test_dir();
         let path = dir.join("settings.json");
-        let mut output = AppConfig::default();
-        output.filename_prefix = "kept".into();
+        let output = AppConfig {
+            filename_prefix: "kept".into(),
+            ..Default::default()
+        };
         assert!(output.save(&path));
         let mut audio = AudioSettings::load(&path);
         audio.enabled = true;

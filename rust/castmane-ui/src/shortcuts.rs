@@ -74,8 +74,8 @@ pub fn attach(window: &ApplicationWindow, studio: Rc<RefCell<crate::Studio>>) {
                             button.emit_clicked();
                         }
                     }
-                    3 => open_folder(),
-                    _ => {} // Replay is connected by the replay controls.
+                    2 => studio.borrow_mut().save_replay(),
+                    _ => open_folder(),
                 }
                 return gtk4::glib::Propagation::Stop;
             }
