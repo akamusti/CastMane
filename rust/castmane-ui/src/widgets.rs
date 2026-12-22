@@ -121,6 +121,7 @@ pub enum StatusDotState {
     Idle,
     Recording,
     Paused,
+    Countdown,
     Error,
 }
 
@@ -130,6 +131,7 @@ impl StatusDotState {
             Self::Idle => "cm-status-idle",
             Self::Recording => "cm-status-recording",
             Self::Paused => "cm-status-paused",
+            Self::Countdown => "cm-status-countdown",
             Self::Error => "cm-status-error",
         }
     }

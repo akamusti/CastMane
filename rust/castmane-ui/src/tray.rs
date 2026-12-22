@@ -144,7 +144,7 @@ impl Menu {
     }
 
     fn get_property(&self, id: i32, name: String) -> Value<'static> {
-        self.properties(id, &[name.clone()])
+        self.properties(id, std::slice::from_ref(&name))
             .remove(&name)
             .unwrap_or(Value::from(""))
     }

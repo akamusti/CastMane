@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton, Output pilot page, and reusable custom widgets are done, with a **brand-new interface design** (old Qt UI is not the visual template). Next: remaining tabs. Current version: 0.9.24.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton, Output pilot page, reusable custom widgets, Studio transport, Capture/Audio/Region/Settings pages, shortcuts/tray, and countdown/recovery are done, with a **brand-new interface design** (old Qt UI is not the visual template). Preview/camera/replay next. Current version: 0.9.31.
 
 ## Why incremental?
 
@@ -61,7 +61,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 - [x] Region page: configure and reset fixed X11 rectangles with 1080p/720p presets. Wayland keeps source selection in the system sharing dialog.
 - [x] Settings page: shared language and theme choices, Rust translation and theme tables, live theme application and language refresh after active recordings finish.
 - [x] Window shortcuts and Linux StatusNotifier tray: configurable keys, visibility, recording, output folder and quit actions. Closing during recording hides the window when a tray host is available.
-- [ ] System tray, shortcuts, theme/i18n switching, countdown, recovery flow.
+- [x] System tray, shortcuts, theme/i18n switching, countdown, recovery flow. (Tray/shortcuts/theme/language landed earlier; countdown with cancel + pause-aware auto-stop and the startup `.part` recovery dialog — restore/discard/later, `CASTMANE_NO_RECOVERY` opt-out — added in the countdown/recovery PR.)
 - [ ] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior.
 - [x] Strategy: do not translate the whole UI at once. Pilot with Output, then port the remaining tabs. The GTK Output page loads and saves folder, format and filename prefix through the shared AppConfig settings file. Other settings are preserved. The recorder and remaining tabs are still pending.
 

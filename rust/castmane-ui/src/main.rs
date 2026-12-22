@@ -15,8 +15,8 @@ use castmane_core::config::AppConfig;
 use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation,
-    ScrolledWindow,
+    Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, FileDialog, Label,
+    Orientation, ScrolledWindow, SpinButton,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -26,6 +26,7 @@ use widgets::{RecordButton, RecordButtonState, SegmentedControl, StatusDot, Stat
 mod audio_page;
 mod capture_page;
 mod recording;
+mod recovery;
 mod region_page;
 mod settings_page;
 mod shortcuts;
@@ -87,6 +88,7 @@ label.cm-status-dot {
 }
 label.cm-status-recording { background: #b4402d; }
 label.cm-status-paused { background: #9a672b; }
+label.cm-status-countdown { background: #b07d2b; }
 label.cm-status-error { background: #b42318; }
 .cm-status-label { color: #514a42; font-size: 11px; }
 .cm-mark-tile {
@@ -310,6 +312,52 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     prefix_hint.set_halign(gtk4::Align::Start);
     card.append(&prefix_hint);
 
+    let countdown_label = Label::new(Some(&tr("label_countdown")));
+    countdown_label.add_css_class("row-label");
+    countdown_label.set_halign(gtk4::Align::Start);
+    countdown_label.set_margin_top(6);
+    card.append(&countdown_label);
+    let countdown_choices = ["0", "3", "5", "10"];
+    let countdown_current = config.settings()["countdown_s"].to_string();
+    let countdown_idx = countdown_choices
+        .iter()
+        .position(|c| *c == countdown_current.as_str())
+        .unwrap_or(0);
+    let mut countdown_labels: Vec<String> = countdown_choices
+        .iter()
+        .map(|c| {
+            if *c == "0" {
+                tr("countdown_off")
+            } else {
+                c.to_string()
+            }
+        })
+        .collect();
+    let countdown = DropDown::from_strings(
+        &countdown_labels
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+    );
+    countdown.set_selected(countdown_idx as u32);
+    countdown.set_halign(gtk4::Align::Start);
+    card.append(&countdown);
+    let _ = &mut countdown_labels;
+
+    let autostop_label = Label::new(Some(&tr("label_autostop")));
+    autostop_label.add_css_class("row-label");
+    autostop_label.set_halign(gtk4::Align::Start);
+    autostop_label.set_margin_top(6);
+    card.append(&autostop_label);
+    let autostop = SpinButton::with_range(0.0, 180.0, 1.0);
+    autostop.set_value(config.settings()["auto_stop_min"].as_f64().unwrap_or(0.0));
+    autostop.set_halign(gtk4::Align::Start);
+    card.append(&autostop);
+    let autostop_hint = Label::new(Some(&tr("autostop_hint")));
+    autostop_hint.add_css_class("row-hint");
+    autostop_hint.set_halign(gtk4::Align::Start);
+    card.append(&autostop_hint);
+
     page.append(&card);
 
     let actions = GtkBox::new(Orientation::Horizontal, 10);
@@ -323,6 +371,8 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
     actions.append(&save);
     actions.append(&feedback);
     page.append(&actions);
+    let countdown_control = countdown.clone();
+    let autostop_control = autostop.clone();
     save.connect_clicked(move |_| {
         let dir = folder_entry.text();
         if dir.trim().is_empty() {
@@ -339,8 +389,16 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
         }
         .into();
         updated.filename_prefix = castmane_core::config::sanitize_prefix(&prefix_entry.text());
+        let countdown_value = [0, 3, 5, 10][countdown_control.selected() as usize];
+        let timing = serde_json::json!({
+            "countdown_s": countdown_value,
+            "auto_stop_min": autostop_control.value_as_int(),
+        })
+        .as_object()
+        .unwrap()
+        .clone();
         match AppConfig::settings_path() {
-            Some(path) if updated.save(&path) => {
+            Some(path) if updated.save(&path) && AppConfig::update(&path, timing) => {
                 prefix_entry.set_text(&updated.filename_prefix);
                 feedback.set_text(&saved);
             }
@@ -354,6 +412,7 @@ fn build_output_page(window: &ApplicationWindow, config: AppConfig) -> GtkBox {
 #[derive(Clone, Copy, PartialEq)]
 enum StudioState {
     Idle,
+    Countdown,
     Starting,
     Recording,
     Paused,
@@ -397,6 +456,10 @@ struct Studio {
     language: String,
     state: StudioState,
     recording: Option<recording::Recording>,
+    countdown_remaining: i64,
+    countdown_next: Option<Instant>,
+    autostop_deadline: Option<Instant>,
+    autostop_remaining: Duration,
     elapsed: Elapsed,
     record: RecordButton,
     pause: Button,
@@ -414,6 +477,12 @@ impl Studio {
                 "rec_start",
                 StatusDotState::Idle,
                 "studio_idle",
+            ),
+            StudioState::Countdown => (
+                RecordButtonState::Idle,
+                "studio_cancel",
+                StatusDotState::Countdown,
+                "countdown_status",
             ),
             StudioState::Starting => (
                 RecordButtonState::Idle,
@@ -459,10 +528,83 @@ impl Studio {
         ));
         self.status
             .set_state(dot, &castmane_core::i18n::get(status, &self.language));
-        self.timer.set_text(&format_elapsed(self.elapsed.seconds()));
+        if self.state == StudioState::Countdown {
+            let text = castmane_core::i18n::get("countdown_status", &self.language)
+                .replace("{n}", &self.countdown_remaining.to_string());
+            self.status.set_state(StatusDotState::Countdown, &text);
+            self.message.set_text(&text);
+            self.timer
+                .set_text(&format_elapsed(self.countdown_remaining.max(0) as u64));
+        } else {
+            self.timer.set_text(&format_elapsed(self.elapsed.seconds()));
+        }
+    }
+
+    pub(crate) fn has_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    pub(crate) fn set_message(&self, text: String) {
+        self.message.set_text(&text);
+    }
+
+    fn cancel_countdown(&mut self) {
+        self.state = StudioState::Idle;
+        self.countdown_remaining = 0;
+        self.countdown_next = None;
+        self.elapsed = Elapsed::default();
+        self.message.set_text("");
+        self.render();
+    }
+
+    fn begin_start(&mut self) {
+        let settings = load_config().settings();
+        let countdown = settings["countdown_s"].as_i64().unwrap_or(0);
+        if countdown > 0 {
+            self.elapsed = Elapsed::default();
+            self.message.set_text("");
+            self.countdown_remaining = countdown;
+            self.countdown_next = Some(Instant::now() + Duration::from_secs(1));
+            self.state = StudioState::Countdown;
+            self.render();
+        } else {
+            self.start_recording_now();
+        }
+    }
+
+    fn start_recording_now(&mut self) {
+        let config = load_config();
+        if let Some(mb) = free_mb(&config.output_dir) {
+            if mb < 100.0 {
+                self.state = StudioState::Idle;
+                self.message.set_text(
+                    &castmane_core::i18n::get("disk_low", &self.language)
+                        .replace("{mb:.0f}", &format!("{mb:.0}")),
+                );
+                self.render();
+                return;
+            }
+        }
+        let minutes = config.settings()["auto_stop_min"].as_i64().unwrap_or(0);
+        self.autostop_remaining = if minutes > 0 {
+            Duration::from_secs(minutes as u64 * 60)
+        } else {
+            Duration::ZERO
+        };
+        self.autostop_deadline = None;
+        self.countdown_next = None;
+        self.elapsed = Elapsed::default();
+        self.message.set_text("");
+        self.recording = Some(recording::Recording::start(config));
+        self.state = StudioState::Starting;
+        self.render();
     }
 
     fn stop(&mut self) {
+        self.countdown_next = None;
+        self.countdown_remaining = 0;
+        self.autostop_deadline = None;
+        self.autostop_remaining = Duration::ZERO;
         if let Some(recording) = &self.recording {
             let _ = recording.commands.send(recording::CommandMessage::Stop);
             self.elapsed.pause();
@@ -470,6 +612,21 @@ impl Studio {
             self.render();
         }
     }
+}
+
+fn free_mb(path: &std::path::Path) -> Option<f64> {
+    std::fs::create_dir_all(path).ok()?;
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let bytes = st.f_bavail.saturating_mul(st.f_frsize);
+    Some(bytes as f64 / (1024.0 * 1024.0))
+}
+
+fn countdown_step(remaining: i64) -> i64 {
+    remaining - 1
 }
 
 fn load_config() -> AppConfig {
@@ -519,6 +676,10 @@ fn build_studio(
         language: language.into(),
         state: StudioState::Idle,
         recording: None,
+        countdown_remaining: 0,
+        countdown_next: None,
+        autostop_deadline: None,
+        autostop_remaining: Duration::ZERO,
         elapsed: Elapsed::default(),
         record,
         pause: pause.clone(),
@@ -533,13 +694,8 @@ fn build_studio(
     record_widget.connect_clicked(move |_| {
         let mut studio = record_studio.borrow_mut();
         match studio.state {
-            StudioState::Idle => {
-                studio.elapsed = Elapsed::default();
-                studio.message.set_text("");
-                studio.recording = Some(recording::Recording::start(load_config()));
-                studio.state = StudioState::Starting;
-                studio.render();
-            }
+            StudioState::Idle => studio.begin_start(),
+            StudioState::Countdown => studio.cancel_countdown(),
             StudioState::Starting | StudioState::Recording | StudioState::Paused => studio.stop(),
             StudioState::Stopping => {}
         }
@@ -582,6 +738,32 @@ fn build_studio(
             return gtk4::glib::ControlFlow::Break;
         };
         let mut studio = studio.borrow_mut();
+        if studio.state == StudioState::Countdown {
+            let now = Instant::now();
+            while studio.state == StudioState::Countdown
+                && studio.countdown_next.is_some_and(|next| now >= next)
+            {
+                studio.countdown_remaining = countdown_step(studio.countdown_remaining);
+                if studio.countdown_remaining <= 0 {
+                    studio.countdown_remaining = 0;
+                    studio.countdown_next = None;
+                    studio.start_recording_now();
+                } else if let Some(next) = studio.countdown_next {
+                    studio.countdown_next = Some(next + Duration::from_secs(1));
+                }
+            }
+        }
+        if studio.state == StudioState::Recording {
+            if studio.autostop_deadline.is_none() && studio.autostop_remaining > Duration::ZERO {
+                studio.autostop_deadline = Some(Instant::now() + studio.autostop_remaining);
+            }
+            if studio
+                .autostop_deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+            {
+                studio.stop();
+            }
+        }
         let events: Vec<_> = studio
             .recording
             .as_ref()
@@ -595,14 +777,23 @@ fn build_studio(
                 }
                 recording::Event::Paused if studio.state == StudioState::Recording => {
                     studio.elapsed.pause();
+                    if let Some(deadline) = studio.autostop_deadline.take() {
+                        studio.autostop_remaining =
+                            deadline.saturating_duration_since(Instant::now());
+                    }
                     studio.state = StudioState::Paused;
                 }
                 recording::Event::Resumed if studio.state == StudioState::Paused => {
                     studio.elapsed.resume();
+                    if studio.autostop_remaining > Duration::ZERO {
+                        studio.autostop_deadline = Some(Instant::now() + studio.autostop_remaining);
+                    }
                     studio.state = StudioState::Recording;
                 }
                 recording::Event::Finished(result) => {
                     studio.elapsed.pause();
+                    studio.autostop_deadline = None;
+                    studio.autostop_remaining = Duration::ZERO;
                     studio.recording = None;
                     studio.state = StudioState::Idle;
                     studio.message.set_text(&match result {
@@ -658,6 +849,12 @@ fn build_ui(app: &Application) {
         Rc::clone(&quitting),
     );
     shortcuts::attach(&window, Rc::clone(&studio));
+    recovery::schedule(
+        &window,
+        Rc::clone(&studio),
+        language.clone(),
+        config.output_dir.clone(),
+    );
     let mut tray = tray::Tray::start(&language);
     let tray_window = window.downgrade();
     let tray_studio = Rc::clone(&studio);
@@ -785,6 +982,13 @@ mod tests {
         assert!(elapsed.since.is_none());
         elapsed.resume();
         assert!(elapsed.since.is_some());
+    }
+
+    #[test]
+    fn countdown_step_decrements_to_zero() {
+        assert_eq!(countdown_step(3), 2);
+        assert_eq!(countdown_step(1), 0);
+        assert!(countdown_step(0) <= 0);
     }
 
     #[test]
