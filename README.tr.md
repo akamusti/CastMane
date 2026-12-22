@@ -43,11 +43,11 @@ aşağıdaki host araçları gerekir.
 
 ## Ekran görüntüleri
 
-![CastMane ana pencere — Yakalama ayarları](docs/screenshots/main-capture-tr.png)
+![CastMane ana pencere — Stüdyo](docs/screenshots/gtk-studio.png)
 
 | Kayıt anı | Koyu tema | Ses ayarları |
 |---|---|---|
-| ![CastMane kayıt sırasında — süre ve kırmızı Durdur düğmesi](docs/screenshots/main-recording-light.png) | ![CastMane koyu tema](docs/screenshots/main-capture-dark.png) | ![CastMane ses ayarları](docs/screenshots/main-audio-light.png) |
+| ![CastMane yakalama ayarları](docs/screenshots/gtk-capture.png) | ![CastMane koyu tema](docs/screenshots/gtk-settings-dark.png) | ![CastMane ses ayarları](docs/screenshots/gtk-audio.png) |
 
 ## Özellikler
 

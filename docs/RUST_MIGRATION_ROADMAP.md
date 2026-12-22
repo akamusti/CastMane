@@ -71,7 +71,7 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 
 - [x] PyInstaller → `cargo build --release` + AppImage; update `packaging/build-appimage.sh`, keep using `.venv-appimage`, never touch the normal `.venv`. (Done: script now builds `castmane-ui` with cargo and bundles its GTK library closure + media module into the AppImage; no venv is created any more and the normal `.venv` is untouched. PyInstaller spec/entry and the `packaging` extra removed. Shipped entrypoint is now the GTK binary; the Python UI remains in-tree as fallback source.)
 - [x] Update `README.md` and `README.tr.md` in sync. (Both describe the GTK AppImage as the shipped product and the Rust source build; the legacy Python UI is documented as fallback.)
-- [ ] No version jumping: current version is 0.9.35; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
+- [ ] No version jumping: current version is 0.9.36; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
 - [x] Smoke test: `AppImage --help` and offscreen startup. (Done in the packaging PR: `CastMane-0.9.34-x86_64.AppImage --version`/`--help` pass and a live startup run stayed in the event loop.)
 - [ ] `.AppImage`, `AppDir/`, `build/` and `dist/` must never be committed (release assets only).
 
