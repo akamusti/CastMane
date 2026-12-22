@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-core"
-version = "0.9.32"
+version = "0.9.33"
 dependencies = [
  "nix",
  "serde_json",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-portal"
-version = "0.9.32"
+version = "0.9.33"
 dependencies = [
  "castmane-core",
  "zbus",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-py"
-version = "0.9.32"
+version = "0.9.33"
 dependencies = [
  "castmane-core",
  "castmane-portal",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "castmane-ui"
-version = "0.9.32"
+version = "0.9.33"
 dependencies = [
  "castmane-core",
  "castmane-portal",

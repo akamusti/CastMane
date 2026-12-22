@@ -271,6 +271,63 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires ffmpeg with lavfi and ffprobe"]
+    fn synthetic_save_replay_concats_segments() {
+        let dir = temp_dir("save-e2e");
+        let ring = replay_dir(&dir);
+        std::fs::create_dir_all(&ring).unwrap();
+        for i in 0..2 {
+            let seg = ring.join(format!("replay_{i:03}.mp4"));
+            let status = std::process::Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=size=160x120:rate=10:duration=1",
+                    "-c:v",
+                    "mpeg4",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "frag_keyframe+empty_moov+default_base_moof",
+                    "-f",
+                    "mp4",
+                ])
+                .arg(&seg)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let segs = list_segments(&dir);
+        assert_eq!(segs.len(), 2);
+        let dest = dir.join("clip.mp4");
+        assert!(save_replay(&segs, &dest));
+        let probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=codec_name,width,height",
+                "-of",
+                "json",
+            ])
+            .arg(&dest)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        let info: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        assert_eq!(info["streams"][0]["codec_name"], "mpeg4");
+        assert_eq!(info["streams"][0]["width"], 160);
+        assert!(!dest.with_extension("mp4.concat.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn concat_cmd_and_list_text() {
         let segs = vec![PathBuf::from("/vids/.replay/replay_000.mp4")];
         let cmd = build_concat_cmd(

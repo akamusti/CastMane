@@ -248,6 +248,25 @@ mod tests {
     }
 
     #[test]
+    fn latest_frame_picks_newest_jpeg() {
+        let dir = std::env::temp_dir().join(format!("castmane-frame-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("frame_00001.jpg").parent().unwrap()).unwrap();
+        std::fs::write(dir.join("frame_00001.jpg"), b"a").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("frame_00002.jpg"), b"b").unwrap();
+        std::fs::write(dir.join("note.txt"), b"x").unwrap();
+        let preview = CameraPreview {
+            stop: Arc::new(AtomicBool::new(false)),
+            dir: dir.clone(),
+            worker: None,
+        };
+        let latest = preview.latest_frame().unwrap();
+        assert!(latest.ends_with("frame_00002.jpg"), "{latest:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn settings_roundtrip_defaults() {
         let st = PreviewState::from_settings(&serde_json::json!({}));
         assert_eq!(st.pos_x, CAMERA_POS_DEFAULT_X);
