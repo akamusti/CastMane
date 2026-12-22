@@ -6,7 +6,7 @@
 
 Move CastMane from Python/PySide6 to Rust. This is not a one-shot translation but a **phased migration**: recording core first, then helper modules, and the UI last. Each phase preserves existing behavior and is verified independently.
 
-**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 in progress item by item: toolkit (GTK4-rs) + skeleton, Output pilot page, reusable custom widgets, Studio transport, Capture/Audio/Region/Settings pages, shortcuts/tray, countdown/recovery, and preview/camera/replay are done, with a **brand-new interface design** (old Qt UI is not the visual template). Final parity gate next. Current version: 0.9.32.
+**Status (2026-12-21):** Phase 0 complete. Phase 1 code-complete — crash-safe `.part` core, X11 argv/signal lifecycle, and the portal pipeline + zbus negotiation are ported, wired with Python fallbacks, and pinned by parity tests; the only open Phase 1 item is the real-hardware portal recording run (interactive share dialog), which needs a person at the machine. Phase 2 complete (audio, i18n, theme, icons, config — each with Python fallback and parity tests). Phase 3 complete: toolkit (GTK4-rs) + skeleton, Output pilot page, reusable custom widgets, Studio transport, Capture/Audio/Region/Settings pages, shortcuts/tray, countdown/recovery, preview/camera/replay, and the parity gate (headless suites + real-ffmpeg pause/stop/replay-save integration tests) are done, with a **brand-new interface design** (old Qt UI is not the visual template). The Python UI remains as fallback until Phase 4 packaging cuts over. Current version: 0.9.33.
 
 ## Why incremental?
 
@@ -65,13 +65,13 @@ Scope: `app.py` (3,512), `preview.py` (542), `replay.py` (230), `camera.py` (168
 - [x] Preview/camera/replay: `gstreamer-rs` or subprocess for the GStreamer pipeline? **Subprocess is recommended** to preserve current behavior. (Done via subprocesses: screen preview is a GtkVideo over the growing recording file; camera preview is a persistent gst-launch v4l2src→jpegenc→multifilesink subprocess polled by the UI, with draggable/resizable PiP geometry persisted like Python; camera embeds into both recorder backends; replay ring runs as a second ffmpeg segment encoder on X11 / the portal tee branch on Wayland, saved losslessly via ffmpeg concat with a MarkTile result tile.)
 - [x] Strategy: do not translate the whole UI at once. Pilot with Output, then port the remaining tabs. The GTK Output page loads and saves folder, format and filename prefix through the shared AppConfig settings file. Other settings are preserved. The recorder and remaining tabs are still pending.
 
-**Exit criteria:** GTK headless tests; recording/pause/stop/replay, theme, i18n, tray and file picker behavior at parity. The old Python UI is not removed during the pilot phase.
+**Exit criteria:** GTK headless tests; recording/pause/stop/replay, theme, i18n, tray and file picker behavior at parity. The old Python UI is not removed during the pilot phase. (Met, with one honest exception: verified headless — unit suites for countdown/recovery/preview geometry/camera/replay logic, plus real-ffmpeg integration tests for pause→stop→finalize (ffprobe-verified) and replay concat saving. The interactive Wayland portal recording run still needs a human at the dialog — same pending check as Phase 1. The Python UI stays in place until Phase 4 packaging switches the shipped entrypoint to `castmane-ui`.)
 
 ## Phase 4 — Packaging and release
 
 - [ ] PyInstaller → `cargo build --release` + AppImage; update `packaging/build-appimage.sh`, keep using `.venv-appimage`, never touch the normal `.venv`.
 - [ ] Update `README.md` and `README.tr.md` in sync.
-- [ ] No version jumping: current version is 0.9.24; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
+- [ ] No version jumping: current version is 0.9.33; minor/major only with explicit user approval. Phases arrive as patch/feature PRs.
 - [ ] Smoke test: `AppImage --help` and offscreen startup.
 - [ ] `.AppImage`, `AppDir/`, `build/` and `dist/` must never be committed (release assets only).
 
