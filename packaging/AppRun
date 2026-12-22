@@ -1,11 +1,11 @@
 #!/bin/sh
 # AppImage entry point: friendly check for host multimedia tools,
-# then launch the bundled PyInstaller app.
+# then launch the bundled GTK4 binary with its bundled libraries.
 # ffmpeg/gst-launch/portal stay on the host on purpose: a portal-based
 # recorder must talk to the host PipeWire + xdg-desktop-portal, and
 # bundling a second GStreamer inside the image breaks that bridge.
 HERE="$(dirname "$(readlink -f "$0")")"
-APP="$HERE/usr/bin/castmane/castmane"
+APP="$HERE/usr/bin/castmane-ui"
 
 missing=""
 command -v ffmpeg >/dev/null 2>&1 || missing="$missing ffmpeg"
@@ -24,5 +24,8 @@ Ubuntu:  sudo apt install ffmpeg gstreamer1.0-tools gstreamer1.0-plugins-base gs
     echo "$msg" >&2
   fi
 fi
+
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export GTK_PATH="$HERE/usr/lib${GTK_PATH:+:$GTK_PATH}"
 
 exec "$APP" "$@"
