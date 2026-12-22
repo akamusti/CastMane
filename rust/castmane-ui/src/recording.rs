@@ -41,7 +41,7 @@ fn timestamp() -> io::Result<String> {
         let len = libc::strftime(
             buf.as_mut_ptr().cast(),
             buf.len(),
-            b"%Y-%m-%d_%H-%M-%S\0".as_ptr().cast(),
+            c"%Y-%m-%d_%H-%M-%S".as_ptr().cast(),
             &tm,
         );
         if len == 0 {
