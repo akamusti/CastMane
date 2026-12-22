@@ -37,8 +37,8 @@ chmod +x CastMane-*.AppImage
 ./CastMane-*.AppImage
 ```
 
-That's it — no Python, venv, or pip setup. The AppImage bundles Python, Qt,
-and all PyPI dependencies.
+That's it — no Python, venv, or pip setup. The AppImage bundles the GTK4
+interface and its runtime libraries; only the host tools below are needed.
 
 ## Screenshots
 
@@ -68,7 +68,7 @@ and all PyPI dependencies.
 
 | Component | Wayland backend | X11 backend |
 |---|---|---|
-| OS | Linux, Python >= 3.10 | Linux, Python >= 3.10 |
+| OS | Linux | Linux |
 | Video pipeline | `gst-launch-1.0` with `pipewiresrc`, `openh264enc`, `matroskamux` | `ffmpeg` with `x11grab` |
 | System service | `xdg-desktop-portal` with a ScreenCast backend (KDE/GNOME provide one) | — |
 | Audio (optional) | Pulse/PipeWire source (`pactl list short sources`) | Pulse source |
@@ -97,6 +97,9 @@ chmod +x CastMane-*.AppImage
 
 ### Option 2 — Build the AppImage yourself
 
+Needs a Rust toolchain and the GTK4 development files
+(Fedora: `sudo dnf install gtk4-devel`):
+
 ```bash
 ./packaging/build-appimage.sh
 ./dist/CastMane-*.AppImage
@@ -104,15 +107,24 @@ chmod +x CastMane-*.AppImage
 
 ### Option 3 — From source (developers)
 
+The current interface is the Rust/GTK4 binary:
+
+```bash
+sudo dnf install gtk4-devel   # Fedora; other distros: your GTK4 dev package
+cargo build --release --manifest-path rust/Cargo.toml -p castmane-ui
+./rust/target/release/castmane-ui
+```
+
+The legacy Python (Qt) interface still runs from source:
+
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 python3 -m castmane
 ```
 
-No system Python packages or compiler toolchain required: the Wayland backend
-drives the portal over D-Bus (`dbus-next`) and runs GStreamer as a subprocess,
-so `PyGObject` is not needed.
+The Wayland backend drives the portal over D-Bus and runs GStreamer as a
+subprocess in both implementations, so `PyGObject` is not needed.
 
 ## Usage
 
