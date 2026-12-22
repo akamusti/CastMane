@@ -9,8 +9,9 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'CastMane',
+      customCss: ['./src/styles/docs.css'],
       logo: {
-        src: './src/assets/logo.png',
+        src: './public/mark.svg',
         alt: 'CastMane logo',
       },
       social: [
