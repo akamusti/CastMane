@@ -42,11 +42,11 @@ interface and its runtime libraries; only the host tools below are needed.
 
 ## Screenshots
 
-![CastMane main window — Capture settings](docs/screenshots/main-capture-light.png)
+![CastMane main window — Studio](docs/screenshots/gtk-studio.png)
 
 | Recording | Dark theme | Audio settings |
 |---|---|---|
-| ![CastMane while recording — timer and red Stop button](docs/screenshots/main-recording-light.png) | ![CastMane dark theme](docs/screenshots/main-capture-dark.png) | ![CastMane audio settings](docs/screenshots/main-audio-light.png) |
+| ![CastMane capture settings](docs/screenshots/gtk-capture.png) | ![CastMane dark theme](docs/screenshots/gtk-settings-dark.png) | ![CastMane audio settings](docs/screenshots/gtk-audio.png) |
 
 ## Features
 

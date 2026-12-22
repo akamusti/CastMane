@@ -68,6 +68,7 @@ const CSS: &str = r"
 }
 .cm-segmented button:hover { background: #ded9d1; }
 .cm-segmented button:checked { background: #211d19; color: #ffffff; }
+.cm-segmented button:checked label { color: #ffffff; }
 .cm-segmented button:focus { outline: 2px solid #875a42; outline-offset: 2px; }
 .cm-segmented button:disabled { color: #8d867c; }
 .cm-switch slider {
@@ -134,6 +135,7 @@ fn load_css(theme: &str) {
              .content .cm-segmented {{ background: {sunken}; }}
              .content .cm-segmented button {{ color: {soft}; }}
              .content .cm-segmented button:checked {{ background: {ink}; color: {primary}; }}
+             .content .cm-segmented button:checked label {{ color: {primary}; }}
              .content .cm-switch:checked slider {{ background: {ink}; }}
              .content .cm-record-button {{ background: {rec}; color: {primary}; }}
              .content .cm-record-button-recording {{ background: {ink}; }}
@@ -1580,7 +1582,8 @@ fn build_ui(app: &Application) {
         });
     });
     stack.add_named(&settings, Some("settings"));
-    stack.set_visible_child_name("studio");
+    let initial_page = INITIAL_PAGE.get().copied().unwrap_or("studio");
+    stack.set_visible_child_name(initial_page);
     scrolled.set_child(Some(&stack));
     for (name, button) in &navigation {
         let name = *name;
@@ -1594,10 +1597,39 @@ fn build_ui(app: &Application) {
             active.add_css_class("active");
         });
     }
+    for (name, button) in &navigation {
+        if *name == initial_page {
+            button.add_css_class("active");
+        } else {
+            button.remove_css_class("active");
+        }
+    }
     root.append(&scrolled);
 
     window.set_child(Some(&root));
     window.present();
+}
+
+static INITIAL_PAGE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+const PAGES: [&str; 6] = ["studio", "capture", "audio", "region", "output", "settings"];
+
+/// Parse `--page <name>` / `--page=<name>`; unknown pages are ignored.
+fn initial_page_from(args: &[String]) -> Option<&'static str> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let value = if arg == "--page" {
+            iter.next()?
+        } else if let Some(v) = arg.strip_prefix("--page=") {
+            v
+        } else {
+            continue;
+        };
+        if let Some(page) = PAGES.iter().find(|p| **p == value) {
+            return Some(page);
+        }
+    }
+    None
 }
 
 fn main() {
@@ -1607,10 +1639,16 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("CastMane UI (Phase 3 pilot)\n\nUsage: castmane-ui [--version]\n");
+        println!(
+            "CastMane UI (Phase 3 pilot)\n\nUsage: castmane-ui [--version] [--page <{}>]\n",
+            PAGES.join("|")
+        );
         return;
     }
 
+    if let Some(page) = initial_page_from(&args) {
+        let _ = INITIAL_PAGE.set(page);
+    }
     let app = Application::new(Some(APP_ID), Default::default());
     app.connect_activate(build_ui);
     app.run_with_args(&[] as &[&str]);
@@ -1619,6 +1657,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_page_parses_both_spellings() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            initial_page_from(&args(&["castmane-ui", "--page", "audio"])),
+            Some("audio")
+        );
+        assert_eq!(
+            initial_page_from(&args(&["castmane-ui", "--page=settings"])),
+            Some("settings")
+        );
+        assert_eq!(
+            initial_page_from(&args(&["castmane-ui", "--page", "bogus"])),
+            None
+        );
+        assert_eq!(initial_page_from(&args(&["castmane-ui"])), None);
+    }
 
     #[test]
     fn elapsed_freezes_while_paused() {
