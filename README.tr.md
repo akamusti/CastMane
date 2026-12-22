@@ -282,9 +282,8 @@ sürümlerinde çalışmaya devam eder.
 
 ## Katkıda bulunma
 
-Issue ve pull request'lere açığız. Kayıp ya da bozuk görüntüyle ilgili hata
-bildirimlerine lütfen kayıtla ilgili test kanıtını ekleyin (`ffprobe`
-çıktısı, tekrarlama adımları) — crash-güvenliği bu uygulamanın varlık nedeni.
+Geliştirme ortamı, testler ve dal/PR iş akışı için bkz.
+[CONTRIBUTING.tr.md](CONTRIBUTING.tr.md).
 
 ## Lisans
 
