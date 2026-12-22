@@ -16,15 +16,19 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry, FileDialog, Label,
-    Orientation, ScrolledWindow, SpinButton,
+    Orientation, Picture, Scale, ScrolledWindow, SpinButton,
 };
+use preview::{CameraPreview, PreviewState};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use widgets::{RecordButton, RecordButtonState, SegmentedControl, StatusDot, StatusDotState};
+use widgets::{
+    MarkTile, RecordButton, RecordButtonState, SegmentedControl, StatusDot, StatusDotState, Switch,
+};
 
 mod audio_page;
 mod capture_page;
+mod preview;
 mod recording;
 mod recovery;
 mod region_page;
@@ -100,6 +104,12 @@ label.cm-status-error { background: #b42318; }
 .cm-mark-tile.selected { background: #eee8df; border-color: #b5a28e; }
 .cm-mark-index { color: #716a60; font-size: 10px; font-weight: 600; }
 .cm-mark-time { color: #211d19; font-variant-numeric: tabular-nums; }
+.preview-stage { background: #101012; border-radius: 10px; }
+.camera-pip {
+  background: #141519; border: 1px solid rgba(255,255,255,0.4);
+  border-radius: 8px; padding: 2px;
+}
+.corner-btn { padding: 2px 8px; font-size: 10.5px; }
 ";
 
 thread_local! {
@@ -452,10 +462,32 @@ fn format_elapsed(seconds: u64) -> String {
     )
 }
 
+type DragStart = Rc<RefCell<Option<(f64, f64, i32, i32)>>>;
+
 struct Studio {
     language: String,
     state: StudioState,
     recording: Option<recording::Recording>,
+    screen_video: gtk4::Video,
+    preview_placeholder: Label,
+    preview_pending: Option<(std::path::PathBuf, Instant)>,
+    preview_active: bool,
+    preview_overlay: gtk4::Overlay,
+    camera_box: GtkBox,
+    camera_picture: Picture,
+    camera_status: Label,
+    camera_enabled: bool,
+    camera_embed: bool,
+    camera_device: String,
+    preview_state: Rc<RefCell<PreviewState>>,
+    camera_handle: Option<CameraPreview>,
+    camera_last_frame: Option<std::path::PathBuf>,
+    camera_started: Option<Instant>,
+    screen_width: i64,
+    screen_height: i64,
+    replay_button: Button,
+    replay_receiver: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+    replay_tile_slot: GtkBox,
     countdown_remaining: i64,
     countdown_next: Option<Instant>,
     autostop_deadline: Option<Instant>,
@@ -538,6 +570,49 @@ impl Studio {
         } else {
             self.timer.set_text(&format_elapsed(self.elapsed.seconds()));
         }
+        self.preview_placeholder.set_visible(!self.preview_active);
+        self.camera_box.set_visible(self.camera_enabled);
+        self.replay_button
+            .set_sensitive(self.replay_receiver.is_none());
+    }
+
+    pub(crate) fn save_replay(&mut self) {
+        if self.replay_receiver.is_some() {
+            return;
+        }
+        let config = load_config();
+        let settings = config.settings();
+        let tr = |key: &str| castmane_core::i18n::get(key, &self.language);
+        if !settings["replay_enabled"].as_bool().unwrap_or(false) {
+            self.message.set_text(&tr("replay_off"));
+            return;
+        }
+        let seconds = settings["replay_seconds"].as_i64().unwrap_or(60);
+        let segments = castmane_core::replay::select_segments_for_save(
+            &castmane_core::replay::list_segments(&config.output_dir),
+            seconds,
+        );
+        if segments.is_empty() {
+            self.message.set_text(&tr("replay_empty"));
+            return;
+        }
+        let dest = config.output_dir.join(format!(
+            "{}_{}.{}",
+            castmane_core::config::sanitize_prefix(&config.filename_prefix),
+            recording::timestamp().unwrap_or_default(),
+            config.output_format
+        ));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(if castmane_core::replay::save_replay(&segments, &dest) {
+                Ok(dest)
+            } else {
+                Err("concat failed".to_string())
+            });
+        });
+        self.replay_receiver = Some(rx);
+        self.message.set_text(&tr("finalizing"));
+        self.render();
     }
 
     pub(crate) fn has_recording(&self) -> bool {
@@ -546,6 +621,16 @@ impl Studio {
 
     pub(crate) fn set_message(&self, text: String) {
         self.message.set_text(&text);
+    }
+
+    fn stop_camera_preview(&mut self) {
+        self.camera_handle = None;
+        self.camera_picture
+            .set_paintable(None::<&gtk4::gdk::Texture>);
+        if let Some(prev) = self.camera_last_frame.take() {
+            let _ = std::fs::remove_file(prev);
+        }
+        self.camera_started = None;
     }
 
     fn cancel_countdown(&mut self) {
@@ -573,6 +658,16 @@ impl Studio {
     }
 
     fn start_recording_now(&mut self) {
+        if self.camera_enabled {
+            if let Some(path) = AppConfig::settings_path() {
+                let aspect = self.preview_state.borrow().aspect;
+                let fields = serde_json::json!({"camera_aspect": aspect})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+        }
         let config = load_config();
         if let Some(mb) = free_mb(&config.output_dir) {
             if mb < 100.0 {
@@ -595,7 +690,11 @@ impl Studio {
         self.countdown_next = None;
         self.elapsed = Elapsed::default();
         self.message.set_text("");
-        self.recording = Some(recording::Recording::start(config));
+        self.recording = Some(recording::Recording::start(
+            config,
+            self.screen_width,
+            self.screen_height,
+        ));
         self.state = StudioState::Starting;
         self.render();
     }
@@ -635,6 +734,35 @@ fn load_config() -> AppConfig {
         .unwrap_or_default()
 }
 
+fn layout_camera(state: &PreviewState, overlay: &gtk4::Overlay, cam: &GtkBox) {
+    let w = overlay.width() as f64;
+    let h = overlay.height() as f64;
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let (x, y, cw, ch) = preview::rect_for(state, w, h);
+    cam.set_size_request(cw as i32, ch as i32);
+    cam.set_margin_start(x as i32);
+    cam.set_margin_top(y as i32);
+}
+
+fn schedule_preview_persist(
+    state: Rc<RefCell<PreviewState>>,
+    slot: Rc<RefCell<Option<gtk4::glib::SourceId>>>,
+) {
+    if let Some(id) = slot.borrow_mut().take() {
+        id.remove();
+    }
+    let slot2 = Rc::clone(&slot);
+    let id = gtk4::glib::timeout_add_local(Duration::from_millis(400), move || {
+        let snapshot = *state.borrow();
+        preview::persist(&snapshot);
+        *slot2.borrow_mut() = None;
+        gtk4::glib::ControlFlow::Break
+    });
+    *slot.borrow_mut() = Some(id);
+}
+
 fn build_studio(
     window: &ApplicationWindow,
     language: &str,
@@ -651,6 +779,196 @@ fn build_studio(
     title.add_css_class("page-title");
     title.set_halign(gtk4::Align::Start);
     page.append(&title);
+    let init_settings = load_config().settings();
+    let (screen_width, screen_height) = {
+        let display = gtk4::prelude::WidgetExt::display(window);
+        display
+            .monitors()
+            .item(0)
+            .and_then(|o| o.downcast::<gtk4::gdk::Monitor>().ok())
+            .map(|m| {
+                let g = m.geometry();
+                (i64::from(g.width()), i64::from(g.height()))
+            })
+            .unwrap_or((1920, 1080))
+    };
+    let preview_state = Rc::new(RefCell::new(PreviewState::from_settings(&init_settings)));
+    let persist_slot: Rc<RefCell<Option<gtk4::glib::SourceId>>> = Rc::new(RefCell::new(None));
+
+    // --- Preview card: growing recording file + draggable camera PiP ---
+    let preview_card = GtkBox::new(Orientation::Vertical, 10);
+    preview_card.add_css_class("card");
+    let overlay = gtk4::Overlay::new();
+    overlay.add_css_class("preview-stage");
+    overlay.set_size_request(-1, 220);
+    let screen_video = gtk4::Video::new();
+    screen_video.set_hexpand(true);
+    screen_video.set_vexpand(true);
+    overlay.set_child(Some(&screen_video));
+    let preview_placeholder = Label::new(Some(&castmane_core::i18n::get("stage_empty", language)));
+    preview_placeholder.set_halign(gtk4::Align::Center);
+    preview_placeholder.set_valign(gtk4::Align::Center);
+    overlay.add_overlay(&preview_placeholder);
+
+    let camera_picture = Picture::new();
+    camera_picture.set_hexpand(true);
+    camera_picture.set_vexpand(true);
+    let camera_box = GtkBox::new(Orientation::Vertical, 0);
+    camera_box.add_css_class("camera-pip");
+    camera_box.append(&camera_picture);
+    overlay.add_overlay(&camera_box);
+    overlay.set_measure_overlay(&camera_box, true);
+    overlay.set_clip_overlay(&camera_box, true);
+    preview_card.append(&overlay);
+
+    {
+        let drag_state = Rc::clone(&preview_state);
+        let drag_slot = Rc::clone(&persist_slot);
+        let drag_cam = camera_box.clone();
+        let drag_overlay = overlay.clone();
+        let drag_start: DragStart = Rc::new(RefCell::new(None));
+        let drag = gtk4::GestureDrag::new();
+        let begin_data = Rc::clone(&drag_start);
+        let begin_cam = drag_cam.clone();
+        drag.connect_drag_begin(move |_, x, y| {
+            *begin_data.borrow_mut() =
+                Some((x, y, begin_cam.margin_start(), begin_cam.margin_top()));
+        });
+        let update_data = Rc::clone(&drag_start);
+        let update_state = Rc::clone(&drag_state);
+        let update_cam = drag_cam.clone();
+        let update_overlay = drag_overlay.clone();
+        drag.connect_drag_update(move |_, offset_x, offset_y| {
+            let Some((_, _, margin_start, margin_top)) = *update_data.borrow() else {
+                return;
+            };
+            let ow = update_overlay.width() as f64;
+            let oh = update_overlay.height() as f64;
+            let mut state = update_state.borrow_mut();
+            let (_, _, cw, ch) = preview::rect_for(&state, ow, oh);
+            let tx = (f64::from(margin_start) + offset_x).clamp(0.0, (ow - cw).max(0.0));
+            let ty = (f64::from(margin_top) + offset_y).clamp(0.0, (oh - ch).max(0.0));
+            let (px, py) = castmane_core::camera::position_from_rect(ow, oh, tx, ty, cw, ch);
+            state.pos_x = px;
+            state.pos_y = py;
+            layout_camera(&state, &update_overlay, &update_cam);
+        });
+        let end_state = Rc::clone(&drag_state);
+        drag.connect_drag_end(move |_, _, _| {
+            let snapshot = *end_state.borrow();
+            preview::persist(&snapshot);
+        });
+        let _ = drag_slot;
+        camera_box.add_controller(drag);
+    }
+    {
+        let click_state = Rc::clone(&preview_state);
+        let click_cam = camera_box.clone();
+        let click_overlay = overlay.clone();
+        let click = gtk4::GestureClick::new();
+        click.set_button(1);
+        click.connect_released(move |_, n_press, _, _| {
+            if n_press == 2 {
+                let mut state = click_state.borrow_mut();
+                state.reset();
+                layout_camera(&state, &click_overlay, &click_cam);
+                preview::persist(&state);
+            }
+        });
+        camera_box.add_controller(click);
+    }
+    {
+        let scroll_state = Rc::clone(&preview_state);
+        let scroll_slot = Rc::clone(&persist_slot);
+        let scroll_cam = camera_box.clone();
+        let scroll_overlay = overlay.clone();
+        let scroll = gtk4::EventControllerScroll::new(
+            gtk4::EventControllerScrollFlags::VERTICAL
+                | gtk4::EventControllerScrollFlags::HORIZONTAL,
+        );
+        scroll.connect_scroll(move |_, _, delta_y| {
+            if delta_y != 0.0 {
+                let mut state = scroll_state.borrow_mut();
+                preview::zoom_around_center(
+                    &mut state,
+                    scroll_overlay.width() as f64,
+                    scroll_overlay.height() as f64,
+                    -delta_y.signum(),
+                );
+                layout_camera(&state, &scroll_overlay, &scroll_cam);
+            }
+            schedule_preview_persist(Rc::clone(&scroll_state), Rc::clone(&scroll_slot));
+            gtk4::glib::Propagation::Stop
+        });
+        camera_box.add_controller(scroll);
+    }
+
+    let preview_controls = GtkBox::new(Orientation::Horizontal, 8);
+    let size_label = Label::new(Some(&castmane_core::i18n::get(
+        "label_camera_size",
+        language,
+    )));
+    size_label.add_css_class("row-label");
+    preview_controls.append(&size_label);
+    let init_scale = preview_state.borrow().scale;
+    let size_scale = Scale::with_range(
+        Orientation::Horizontal,
+        castmane_core::camera::CAMERA_SCALE_MIN * 100.0,
+        castmane_core::camera::CAMERA_SCALE_MAX * 100.0,
+        1.0,
+    );
+    size_scale.set_draw_value(false);
+    size_scale.set_value(init_scale * 100.0);
+    size_scale.set_width_request(108);
+    let size_value = Label::new(Some(&format!("{}%", (init_scale * 100.0).round() as i64)));
+    size_value.add_css_class("row-hint");
+    preview_controls.append(&size_scale);
+    preview_controls.append(&size_value);
+    for (key, corner_x, corner_y) in [
+        ("camera_pos_tl", 0.0, 0.0),
+        ("camera_pos_tr", 1.0, 0.0),
+        ("camera_pos_bl", 0.0, 1.0),
+        ("camera_pos_br", 1.0, 1.0),
+    ] {
+        let b = Button::with_label(&castmane_core::i18n::get(key, language));
+        b.add_css_class("corner-btn");
+        let st = Rc::clone(&preview_state);
+        let cam = camera_box.clone();
+        let ov = overlay.clone();
+        b.connect_clicked(move |_| {
+            let mut state = st.borrow_mut();
+            state.pos_x = corner_x;
+            state.pos_y = corner_y;
+            layout_camera(&state, &ov, &cam);
+            preview::persist(&state);
+        });
+        preview_controls.append(&b);
+    }
+    preview_card.append(&preview_controls);
+    {
+        let st = Rc::clone(&preview_state);
+        let slot = Rc::clone(&persist_slot);
+        let cam = camera_box.clone();
+        let ov = overlay.clone();
+        let value_label = size_value.clone();
+        size_scale.connect_value_changed(move |scale| {
+            let mut state = st.borrow_mut();
+            state.scale = castmane_core::camera::clamp_camera_scale(scale.value() / 100.0);
+            value_label.set_text(&format!("{}%", scale.value().round() as i64));
+            layout_camera(&state, &ov, &cam);
+            schedule_preview_persist(Rc::clone(&st), Rc::clone(&slot));
+        });
+    }
+    let drag_hint = Label::new(Some(&castmane_core::i18n::get(
+        "preview_drag_hint",
+        language,
+    )));
+    drag_hint.add_css_class("row-hint");
+    drag_hint.set_wrap(true);
+    drag_hint.set_halign(gtk4::Align::Start);
+    preview_card.append(&drag_hint);
+    page.append(&preview_card);
+
     let card = GtkBox::new(Orientation::Vertical, 14);
     card.add_css_class("card");
     let record = RecordButton::new(RecordButtonState::Idle, "Record");
@@ -672,6 +990,120 @@ fn build_studio(
     card.append(&message);
     page.append(&card);
 
+    // --- Camera card ---
+    let cam_card = GtkBox::new(Orientation::Vertical, 12);
+    cam_card.add_css_class("card");
+    let cam_enabled0 = init_settings["camera_enabled"].as_bool().unwrap_or(false);
+    let cam_embed0 = init_settings["camera_embed"].as_bool().unwrap_or(true);
+    let cam_device0 = init_settings["camera_device"]
+        .as_str()
+        .unwrap_or("auto")
+        .to_string();
+    let cam_heading = Label::new(Some(&castmane_core::i18n::get("card_camera", language)));
+    cam_heading.add_css_class("row-label");
+    cam_heading.set_halign(gtk4::Align::Start);
+    cam_card.append(&cam_heading);
+
+    let cam_row = GtkBox::new(Orientation::Horizontal, 8);
+    let cam_on = Label::new(Some(&castmane_core::i18n::get("label_camera_on", language)));
+    cam_on.set_hexpand(true);
+    cam_on.set_halign(gtk4::Align::Start);
+    cam_on.add_css_class("row-label");
+    let camera_switch = Switch::new(cam_enabled0);
+    cam_row.append(&cam_on);
+    cam_row.append(camera_switch.widget());
+    cam_card.append(&cam_row);
+
+    let dev_row = GtkBox::new(Orientation::Horizontal, 8);
+    let dev_label = Label::new(Some(&castmane_core::i18n::get(
+        "label_camera_device",
+        language,
+    )));
+    dev_label.set_hexpand(true);
+    dev_label.set_halign(gtk4::Align::Start);
+    dev_label.add_css_class("row-label");
+    let mut device_items: Vec<String> = vec!["auto".to_string()];
+    device_items.extend(castmane_core::camera::list_devices());
+    let device_selected = device_items
+        .iter()
+        .position(|d| *d == cam_device0)
+        .unwrap_or(0) as u32;
+    let device_dropdown =
+        DropDown::from_strings(&device_items.iter().map(String::as_str).collect::<Vec<_>>());
+    device_dropdown.set_selected(device_selected);
+    dev_row.append(&dev_label);
+    dev_row.append(&device_dropdown);
+    cam_card.append(&dev_row);
+
+    let embed_row = GtkBox::new(Orientation::Horizontal, 8);
+    let embed_label = Label::new(Some(&castmane_core::i18n::get(
+        "label_camera_embed",
+        language,
+    )));
+    embed_label.set_hexpand(true);
+    embed_label.set_halign(gtk4::Align::Start);
+    embed_label.add_css_class("row-label");
+    let embed_switch = Switch::new(cam_embed0);
+    embed_row.append(&embed_label);
+    embed_row.append(embed_switch.widget());
+    cam_card.append(&embed_row);
+
+    let camera_status = Label::new(Some(&if cam_enabled0 {
+        match castmane_core::camera::resolve_camera_device(&cam_device0).is_empty() {
+            true => castmane_core::i18n::get("camera_none", language),
+            false => castmane_core::camera::resolve_camera_device(&cam_device0),
+        }
+    } else {
+        castmane_core::i18n::get("camera_preview_off", language)
+    }));
+    camera_status.add_css_class("row-hint");
+    camera_status.set_halign(gtk4::Align::Start);
+    cam_card.append(&camera_status);
+    let cam_hint = Label::new(Some(&castmane_core::i18n::get("camera_hint", language)));
+    cam_hint.add_css_class("row-hint");
+    cam_hint.set_wrap(true);
+    cam_hint.set_halign(gtk4::Align::Start);
+    cam_card.append(&cam_hint);
+    page.append(&cam_card);
+
+    // --- Replay card ---
+    let replay_card = GtkBox::new(Orientation::Vertical, 12);
+    replay_card.add_css_class("card");
+    let replay_heading = Label::new(Some(&castmane_core::i18n::get("label_replay", language)));
+    replay_heading.add_css_class("row-label");
+    replay_heading.set_halign(gtk4::Align::Start);
+    replay_card.append(&replay_heading);
+    let replay_row = GtkBox::new(Orientation::Horizontal, 8);
+    let replay_on_label = Label::new(Some(&castmane_core::i18n::get("label_replay", language)));
+    replay_on_label.set_hexpand(true);
+    replay_on_label.set_halign(gtk4::Align::Start);
+    replay_on_label.add_css_class("row-label");
+    let replay_switch = Switch::new(init_settings["replay_enabled"].as_bool().unwrap_or(false));
+    replay_row.append(&replay_on_label);
+    replay_row.append(replay_switch.widget());
+    replay_card.append(&replay_row);
+    let seconds_row = GtkBox::new(Orientation::Horizontal, 8);
+    let seconds_label = Label::new(Some(&castmane_core::i18n::get("replay_seconds", language)));
+    seconds_label.set_hexpand(true);
+    seconds_label.set_halign(gtk4::Align::Start);
+    seconds_label.add_css_class("row-label");
+    let replay_seconds_spin = SpinButton::with_range(10.0, 600.0, 10.0);
+    replay_seconds_spin.set_value(init_settings["replay_seconds"].as_f64().unwrap_or(60.0));
+    seconds_row.append(&seconds_label);
+    seconds_row.append(&replay_seconds_spin);
+    replay_card.append(&seconds_row);
+    let replay_button = Button::with_label(&castmane_core::i18n::get("replay_save", language));
+    replay_button.set_halign(gtk4::Align::Start);
+    replay_card.append(&replay_button);
+    let replay_tile_slot = GtkBox::new(Orientation::Horizontal, 8);
+    replay_card.append(&replay_tile_slot);
+    let replay_hint = Label::new(Some(&castmane_core::i18n::get("replay_hint", language)));
+    replay_hint.add_css_class("row-hint");
+    replay_hint.set_wrap(true);
+    replay_hint.set_halign(gtk4::Align::Start);
+    replay_card.append(&replay_hint);
+    page.append(&replay_card);
+
     let studio = Rc::new(RefCell::new(Studio {
         language: language.into(),
         state: StudioState::Idle,
@@ -687,6 +1119,26 @@ fn build_studio(
         timer,
         message,
         closing: false,
+        screen_video,
+        preview_placeholder,
+        preview_pending: None,
+        preview_active: false,
+        preview_overlay: overlay.clone(),
+        camera_box,
+        camera_picture,
+        camera_status,
+        camera_enabled: cam_enabled0,
+        camera_embed: cam_embed0,
+        camera_device: cam_device0,
+        preview_state,
+        camera_handle: None,
+        camera_last_frame: None,
+        camera_started: None,
+        screen_width,
+        screen_height,
+        replay_button: replay_button.clone(),
+        replay_receiver: None,
+        replay_tile_slot,
     }));
     studio.borrow_mut().render();
     let record_widget = studio.borrow().record.widget().clone();
@@ -714,6 +1166,83 @@ fn build_studio(
             }
         }
     });
+    {
+        let cam_studio = Rc::clone(&studio);
+        camera_switch.widget().connect_state_set(move |_, active| {
+            if let Some(path) = AppConfig::settings_path() {
+                let fields = serde_json::json!({"camera_enabled": active})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+            let mut studio = cam_studio.borrow_mut();
+            studio.camera_enabled = active;
+            studio.stop_camera_preview();
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+    {
+        let embed_studio = Rc::clone(&studio);
+        embed_switch.widget().connect_state_set(move |_, active| {
+            if let Some(path) = AppConfig::settings_path() {
+                let fields = serde_json::json!({"camera_embed": active})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+            embed_studio.borrow_mut().camera_embed = active;
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+    {
+        let dev_studio = Rc::clone(&studio);
+        let items = device_items.clone();
+        device_dropdown.connect_selected_notify(move |dropdown| {
+            let value = items
+                .get(dropdown.selected() as usize)
+                .cloned()
+                .unwrap_or_else(|| "auto".to_string());
+            if let Some(path) = AppConfig::settings_path() {
+                let fields = serde_json::json!({"camera_device": value})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+            let mut studio = dev_studio.borrow_mut();
+            studio.camera_device = value;
+            studio.stop_camera_preview();
+        });
+    }
+    {
+        let replay_studio = Rc::clone(&studio);
+        replay_switch.widget().connect_state_set(move |_, active| {
+            if let Some(path) = AppConfig::settings_path() {
+                let fields = serde_json::json!({"replay_enabled": active})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+            let _ = &replay_studio;
+            gtk4::glib::Propagation::Proceed
+        });
+        replay_seconds_spin.connect_value_changed(move |spin| {
+            if let Some(path) = AppConfig::settings_path() {
+                let fields = serde_json::json!({"replay_seconds": spin.value_as_int()})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = AppConfig::update(&path, fields);
+            }
+        });
+        let save_studio = Rc::clone(&studio);
+        replay_button.connect_clicked(move |_| {
+            save_studio.borrow_mut().save_replay();
+        });
+    }
     let close_studio = Rc::clone(&studio);
     window.connect_close_request(move |window| {
         let mut studio = close_studio.borrow_mut();
@@ -764,6 +1293,90 @@ fn build_studio(
                 studio.stop();
             }
         }
+        {
+            let state = studio.preview_state.borrow();
+            layout_camera(
+                &state,
+                &studio.preview_overlay.clone(),
+                &studio.camera_box.clone(),
+            );
+        }
+        if let Some((path, due)) = studio.preview_pending.clone() {
+            if Instant::now() >= due {
+                studio.screen_video.set_filename(Some(&path));
+                if let Some(stream) = studio.screen_video.media_stream() {
+                    stream.set_muted(true);
+                }
+                studio.screen_video.set_loop(true);
+                studio.screen_video.set_autoplay(true);
+                studio.preview_active = true;
+                studio.preview_pending = None;
+            }
+        }
+        {
+            let want_camera = studio.camera_enabled
+                && !(studio.camera_embed
+                    && matches!(
+                        studio.state,
+                        StudioState::Starting
+                            | StudioState::Recording
+                            | StudioState::Paused
+                            | StudioState::Stopping
+                    ));
+            if want_camera && studio.camera_handle.is_none() {
+                let dev =
+                    castmane_core::camera::resolve_camera_device(&studio.camera_device.clone());
+                if dev.is_empty() {
+                    studio.camera_status.set_text(&castmane_core::i18n::get(
+                        "camera_none",
+                        &studio.language.clone(),
+                    ));
+                } else {
+                    studio.camera_handle = CameraPreview::start(&dev);
+                    studio.camera_started = Some(Instant::now());
+                    studio.camera_status.set_text(&dev);
+                }
+            }
+            if !want_camera && studio.camera_handle.is_some() {
+                studio.stop_camera_preview();
+                if !studio.camera_enabled {
+                    studio.camera_status.set_text(&castmane_core::i18n::get(
+                        "camera_preview_off",
+                        &studio.language.clone(),
+                    ));
+                }
+            }
+            let frame = studio.camera_handle.as_ref().and_then(|h| h.latest_frame());
+            if let Some(frame) = frame {
+                if studio.camera_last_frame.as_deref() != Some(frame.as_path()) {
+                    if let Ok(texture) = gtk4::gdk::Texture::from_filename(&frame) {
+                        if let Some((fw, fh)) = std::fs::read(&frame)
+                            .ok()
+                            .and_then(|b| preview::jpeg_size(&b))
+                        {
+                            if fh > 0 {
+                                studio.preview_state.borrow_mut().aspect = fw as f64 / fh as f64;
+                            }
+                        }
+                        studio.camera_picture.set_paintable(Some(&texture));
+                        if let Some(prev) = studio.camera_last_frame.take() {
+                            let _ = std::fs::remove_file(prev);
+                        }
+                        studio.camera_last_frame = Some(frame);
+                    }
+                }
+            } else if studio.camera_handle.is_some()
+                && studio.camera_last_frame.is_none()
+                && studio
+                    .camera_started
+                    .is_some_and(|t| t.elapsed() > Duration::from_secs(3))
+            {
+                studio.camera_status.set_text(&castmane_core::i18n::get(
+                    "camera_unavailable",
+                    &studio.language.clone(),
+                ));
+            }
+        }
         let events: Vec<_> = studio
             .recording
             .as_ref()
@@ -771,9 +1384,11 @@ fn build_studio(
             .unwrap_or_default();
         for event in events {
             match event {
-                recording::Event::Started if studio.state == StudioState::Starting => {
+                recording::Event::Started(path) if studio.state == StudioState::Starting => {
                     studio.state = StudioState::Recording;
                     studio.elapsed.resume();
+                    studio.preview_pending =
+                        Some((path, Instant::now() + Duration::from_millis(1500)));
                 }
                 recording::Event::Paused if studio.state == StudioState::Recording => {
                     studio.elapsed.pause();
@@ -791,6 +1406,9 @@ fn build_studio(
                     studio.state = StudioState::Recording;
                 }
                 recording::Event::Finished(result) => {
+                    studio.preview_pending = None;
+                    studio.preview_active = false;
+                    studio.screen_video.set_filename(None::<&std::path::Path>);
                     studio.elapsed.pause();
                     studio.autostop_deadline = None;
                     studio.autostop_remaining = Duration::ZERO;
@@ -802,6 +1420,38 @@ fn build_studio(
                     });
                 }
                 _ => {}
+            }
+        }
+        if let Some(rx) = studio.replay_receiver.take() {
+            match rx.try_recv() {
+                Ok(Ok(path)) => {
+                    let slot = studio.replay_tile_slot.clone();
+                    while let Some(child) = slot.first_child() {
+                        slot.remove(&child);
+                    }
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let stamp = recording::timestamp().unwrap_or_default();
+                    let tile = MarkTile::new(&name, stamp.get(11..19).unwrap_or(""));
+                    tile.set_selected(true);
+                    slot.append(tile.widget());
+                    studio.message.set_text(
+                        &castmane_core::i18n::get("replay_saved", &studio.language.clone())
+                            .replace("{out}", &name),
+                    );
+                }
+                Ok(Err(error)) => {
+                    studio.message.set_text(
+                        &castmane_core::i18n::get("error_prefix", &studio.language.clone())
+                            .replace("{err}", &error),
+                    );
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    studio.replay_receiver = Some(rx);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
         }
         studio.render();

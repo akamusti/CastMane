@@ -8,12 +8,14 @@
 //! - promotion is an atomic rename (`os.replace` / `fs::rename`).
 
 pub mod audio;
+pub mod camera;
 pub mod config;
 pub mod i18n;
 pub mod i18n_data;
 pub mod icons;
 pub mod portal;
 pub mod proc;
+pub mod replay;
 pub mod theme;
 pub mod theme_data;
 pub mod x11;

@@ -1,6 +1,6 @@
 //! Background recording lifecycle. The GTK thread only sends commands and
 //! receives events, including while the portal dialog or encoder is stopping.
-use castmane_core::{audio, config::AppConfig, finalize_part, portal, proc, x11};
+use castmane_core::{audio, camera, config::AppConfig, finalize_part, portal, proc, replay, x11};
 use castmane_portal::PortalSession;
 use serde_json::Value;
 use std::io;
@@ -18,7 +18,7 @@ pub enum CommandMessage {
 }
 
 pub enum Event {
-    Started,
+    Started(PathBuf),
     Paused,
     Resumed,
     Finished(Result<PathBuf, String>),
@@ -29,7 +29,7 @@ pub struct Recording {
     pub events: Receiver<Event>,
 }
 
-fn timestamp() -> io::Result<String> {
+pub fn timestamp() -> io::Result<String> {
     // localtime_r matches Python's datetime.now() without shared time state.
     unsafe {
         let now = libc::time(std::ptr::null_mut());
@@ -126,6 +126,7 @@ fn x11_capture_geometry(settings: &Value, mode: &str) -> Result<(i64, i64, i64, 
 
 fn run(
     config: AppConfig,
+    screen: (i64, i64),
     commands: Receiver<CommandMessage>,
     events: &Sender<Event>,
 ) -> Result<PathBuf, String> {
@@ -152,6 +153,19 @@ fn run(
         number(&settings, "desktop_gain", 1.0),
     );
     let audio_mode = string(&settings, "audio_mode", "mic");
+    let replay_enabled = boolean(&settings, "replay_enabled", false);
+    let replay_seconds = integer(&settings, "replay_seconds", 60);
+    let camera_enabled = boolean(&settings, "camera_enabled", false);
+    let camera_embed = boolean(&settings, "camera_embed", true);
+    let cam_device = if camera_enabled && camera_embed {
+        camera::resolve_camera_device(&string(&settings, "camera_device", "auto"))
+    } else {
+        String::new()
+    };
+    let cam_pos_x = number(&settings, "camera_pos_x", 0.72);
+    let cam_pos_y = number(&settings, "camera_pos_y", 0.66);
+    let cam_scale = number(&settings, "camera_scale", 0.22);
+    let cam_aspect = number(&settings, "camera_aspect", 0.0);
     let mic = mic_source(&settings);
     let desktop = if audio_enabled && (audio_mode == "desktop" || audio_mode == "both") {
         desktop_source(&settings)
@@ -160,6 +174,8 @@ fn run(
     };
     let mut session = None;
     let mut fd: Option<OwnedFd> = None;
+    let mut replay_child: Option<ManagedChild> = None;
+    let mut replay_argv: Option<Vec<String>> = None;
     let argv = if wayland {
         let mut portal_session = PortalSession::new()?;
         let source_types =
@@ -172,7 +188,7 @@ fn run(
         let (node, raw_fd) = portal_session.start(source_types, cursor, 120)?;
         // The portal transfers ownership of this descriptor to the caller.
         let owned = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-        let spec = portal::PortalCmdSpec {
+        let mut spec = portal::PortalCmdSpec {
             node_id: node,
             fd: owned.as_raw_fd(),
             tmp_path: tmp.to_string_lossy().into_owned(),
@@ -186,6 +202,24 @@ fn run(
             video_bitrate_bps: integer(&settings, "video_bitrate_kbps", 8000) * 1000,
             ..Default::default()
         };
+        if !cam_device.is_empty() {
+            let (cx, cy, cw, ch) = camera::camera_overlay_rect(
+                cam_pos_x, cam_pos_y, cam_scale, screen.0, screen.1, cam_aspect,
+            );
+            spec.camera_device = cam_device.clone();
+            spec.cam_x = cx;
+            spec.cam_y = cy;
+            spec.cam_w = cw;
+            spec.cam_h = ch;
+        }
+        if replay_enabled {
+            let _ = std::fs::create_dir_all(replay::replay_dir(&config.output_dir));
+            spec.replay_dir = replay::replay_dir(&config.output_dir)
+                .to_string_lossy()
+                .into_owned();
+            spec.replay_files = replay::segment_wrap_count(replay_seconds);
+            spec.segment_ns = replay::SEGMENT_TIME_S * 1_000_000_000;
+        }
         fd = Some(owned);
         session = Some(portal_session);
         let mut argv = portal::build_cmd(&spec);
@@ -213,12 +247,22 @@ fn run(
             audio_bitrate_kbps: 128,
             mic_gain,
             desk_gain,
+            camera_device: cam_device,
+            camera_pos_x: cam_pos_x,
+            camera_pos_y: cam_pos_y,
+            camera_scale: cam_scale,
             video_codec: "libopenh264".into(),
             movflags: "frag_keyframe+empty_moov+default_base_moof".into(),
             output_format: config.output_format.clone(),
             tmp_path: tmp.to_string_lossy().into_owned(),
-            ..Default::default()
         };
+        if replay_enabled {
+            replay_argv = Some(replay::build_replay_cmd(
+                &x11::capture_input_args(&spec),
+                &config.output_dir,
+                replay_seconds,
+            ));
+        }
         let mut argv = x11::build_cmd(&spec);
         if let Some(index) = argv.iter().position(|arg| arg == "-pix_fmt") {
             argv.splice(
@@ -259,7 +303,19 @@ fn run(
             .spawn()
             .map_err(|e| format!("Cannot start encoder: {e}"))?,
     );
-    let _ = events.send(Event::Started);
+    if let Some(replay_argv) = &replay_argv {
+        let _ = std::fs::create_dir_all(replay::replay_dir(&config.output_dir));
+        if let Ok(child) = Command::new(&replay_argv[0])
+            .args(&replay_argv[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            replay_child = Some(ManagedChild(child));
+        }
+    }
+    let _ = events.send(Event::Started(tmp.clone()));
     let mut paused = false;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -283,6 +339,15 @@ fn run(
         }
     }
     stop_child(&mut child, paused)?;
+    if let Some(mut replay) = replay_child.take() {
+        let _ = stop_child(&mut replay, false);
+    }
+    if replay_enabled {
+        replay::prune_segments(
+            &config.output_dir,
+            replay::segment_wrap_count(replay_seconds),
+        );
+    }
     drop(fd);
     drop(session);
     let promoted = finalize_part(&tmp, if wayland { &mkv_path } else { &final_path })
@@ -350,11 +415,11 @@ impl Drop for ManagedChild {
 }
 
 impl Recording {
-    pub fn start(config: AppConfig) -> Self {
+    pub fn start(config: AppConfig, screen_width: i64, screen_height: i64) -> Self {
         let (command_tx, command_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = run(config, command_rx, &event_tx);
+            let result = run(config, (screen_width, screen_height), command_rx, &event_tx);
             let _ = event_tx.send(Event::Finished(result));
         });
         Self {
